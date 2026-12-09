@@ -220,6 +220,22 @@ func (s *Service) Trend(ctx context.Context, appID, fromStr, toStr string) ([]Tr
 
 // Pages 查询页面排行。
 func (s *Service) Pages(ctx context.Context, appID, fromStr, toStr, sort string, page, pageSize int) (*PageResult, error) {
+	if err := checkPaging(page, pageSize); err != nil {
+		return nil, err
+	}
+	return s.pages(ctx, appID, fromStr, toStr, sort, page, pageSize)
+}
+
+// ExportPages returns the full page ranking in report order.
+func (s *Service) ExportPages(ctx context.Context, appID, fromStr, toStr, sort string) ([]PageItem, error) {
+	res, err := s.pages(ctx, appID, fromStr, toStr, sort, 1, 0)
+	if err != nil {
+		return nil, err
+	}
+	return res.Items, nil
+}
+
+func (s *Service) pages(ctx context.Context, appID, fromStr, toStr, sort string, page, pageSize int) (*PageResult, error) {
 	from, to, err := s.parseRange(fromStr, toStr)
 	if err != nil {
 		return nil, err
@@ -229,9 +245,6 @@ func (s *Service) Pages(ctx context.Context, appID, fromStr, toStr, sort string,
 	}
 	if sort != "pv" && sort != "uv" && sort != "sessions" {
 		return nil, &Error{Code: 400, Msg: "sort 仅支持 pv、uv、sessions"}
-	}
-	if err := checkPaging(page, pageSize); err != nil {
-		return nil, err
 	}
 	rows, total, err := s.DB.GetPages(ctx, appID, from, to, sort, pageSize, (page-1)*pageSize)
 	if err != nil {
@@ -271,11 +284,24 @@ func (s *Service) Devices(ctx context.Context, appID, fromStr, toStr string) (*D
 
 // EntryPages 查询入口页排行（会话按开始时刻归属统计窗口，含跳出率与占比）。
 func (s *Service) EntryPages(ctx context.Context, appID, fromStr, toStr string, page, pageSize int) (*EntryResult, error) {
-	from, to, err := s.parseRange(fromStr, toStr)
+	if err := checkPaging(page, pageSize); err != nil {
+		return nil, err
+	}
+	return s.entryPages(ctx, appID, fromStr, toStr, page, pageSize)
+}
+
+// ExportEntryPages 查询完整入口页排行。
+func (s *Service) ExportEntryPages(ctx context.Context, appID, fromStr, toStr string) ([]EntryItem, error) {
+	res, err := s.entryPages(ctx, appID, fromStr, toStr, 1, 0)
 	if err != nil {
 		return nil, err
 	}
-	if err := checkPaging(page, pageSize); err != nil {
+	return res.Items, nil
+}
+
+func (s *Service) entryPages(ctx context.Context, appID, fromStr, toStr string, page, pageSize int) (*EntryResult, error) {
+	from, to, err := s.parseRange(fromStr, toStr)
+	if err != nil {
 		return nil, err
 	}
 	rows, total, err := s.DB.GetEntryPages(ctx, appID, from, to, pageSize, (page-1)*pageSize)
@@ -300,11 +326,24 @@ func (s *Service) EntryPages(ctx context.Context, appID, fromStr, toStr string, 
 
 // ExitPages 查询退出页排行（会话按开始时刻归属统计窗口，含占比）。
 func (s *Service) ExitPages(ctx context.Context, appID, fromStr, toStr string, page, pageSize int) (*ExitResult, error) {
-	from, to, err := s.parseRange(fromStr, toStr)
+	if err := checkPaging(page, pageSize); err != nil {
+		return nil, err
+	}
+	return s.exitPages(ctx, appID, fromStr, toStr, page, pageSize)
+}
+
+// ExportExitPages 查询完整退出页排行。
+func (s *Service) ExportExitPages(ctx context.Context, appID, fromStr, toStr string) ([]ExitItem, error) {
+	res, err := s.exitPages(ctx, appID, fromStr, toStr, 1, 0)
 	if err != nil {
 		return nil, err
 	}
-	if err := checkPaging(page, pageSize); err != nil {
+	return res.Items, nil
+}
+
+func (s *Service) exitPages(ctx context.Context, appID, fromStr, toStr string, page, pageSize int) (*ExitResult, error) {
+	from, to, err := s.parseRange(fromStr, toStr)
+	if err != nil {
 		return nil, err
 	}
 	rows, total, err := s.DB.GetExitPages(ctx, appID, from, to, pageSize, (page-1)*pageSize)

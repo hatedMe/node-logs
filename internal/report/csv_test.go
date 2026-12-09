@@ -1,10 +1,15 @@
 package report
 
 import (
+	"context"
+	"encoding/csv"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hatedMe/node-logs/internal/store"
 )
@@ -95,6 +100,58 @@ func TestExitPagesJSON(t *testing.T) {
 	data, _ := body["data"].(map[string]any)
 	if data == nil || data["total"] != float64(1) {
 		t.Errorf("退出页响应错误: %v", body)
+	}
+}
+
+type rankingCSVQuerier struct{ stubQuerier }
+
+func rankingRows[T any](limit int, row func(string) T) []T {
+	if limit == 0 {
+		limit = 123
+	}
+	out := make([]T, 0, limit)
+	for i := 1; i <= limit; i++ {
+		out = append(out, row(fmt.Sprintf("/p%03d", i)))
+	}
+	return out
+}
+
+func (q *rankingCSVQuerier) GetPages(_ context.Context, _ string, _, _ time.Time, _ string, limit, _ int) ([]store.PageRow, int, error) {
+	return rankingRows(limit, func(url string) store.PageRow { return store.PageRow{URL: url} }), 123, q.err
+}
+
+func (q *rankingCSVQuerier) GetEntryPages(_ context.Context, _ string, _, _ time.Time, limit, _ int) ([]store.PageSessionRow, int, error) {
+	return rankingRows(limit, func(url string) store.PageSessionRow { return store.PageSessionRow{URL: url} }), 123, q.err
+}
+
+func (q *rankingCSVQuerier) GetExitPages(ctx context.Context, app string, from, to time.Time, limit, offset int) ([]store.PageSessionRow, int, error) {
+	return q.GetEntryPages(ctx, app, from, to, limit, offset)
+}
+
+func TestRankingCSVExportsAllRows(t *testing.T) {
+	q := &rankingCSVQuerier{}
+	h := &Handler{Service: &Service{DB: q}}
+	for path, handle := range map[string]http.HandlerFunc{"pages": h.Pages, "entry-pages": h.EntryPages, "exit-pages": h.ExitPages} {
+		t.Run(path, func(t *testing.T) {
+			chain := testChain(t, &q.stubQuerier, ownedGetter(), handle)
+			base := "/api/v1/reports/" + path + "?app_id=800800&from=2026-11-01&to=2026-11-12"
+			for _, paging := range []string{"&page=99&page_size=1", "&page=invalid"} {
+				rec := httptest.NewRecorder()
+				chain.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, base+"&format=csv"+paging, nil))
+				rows, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(rec.Body.String(), string(rune(0xFEFF))))).ReadAll()
+				if rec.Code != 200 || err != nil || len(rows) != 124 || rows[1][0] != "/p001" || rows[123][0] != "/p123" {
+					t.Errorf("导出应按原顺序包含 123 条，状态=%d，行数=%d，错误=%v", rec.Code, len(rows), err)
+				}
+			}
+			if code, _ := getJSON(t, chain, base+"&page_size=101"); code != 400 {
+				t.Errorf("JSON 分页上限未生效: %d", code)
+			}
+			q.err = errors.New("query failed")
+			if code, _ := getJSON(t, chain, base+"&format=csv"); code != 500 {
+				t.Errorf("查询失败应返回 JSON 500: %d", code)
+			}
+			q.err = nil
+		})
 	}
 }
 

@@ -106,19 +106,18 @@ func (h *Handler) Pages(w http.ResponseWriter, r *http.Request) {
 	}
 	defer cancel()
 	q := r.URL.Query()
-	page, pageSize, ok := pageParams(w, r)
-	if !ok {
-		return
-	}
 	if wantCSV(r) {
-		// CSV 导出绕过分页：page_size 上限内一次取全（服务层仍校验上限）。
-		res, err := h.Service.Pages(ctx, appID, q.Get("from"), q.Get("to"), q.Get("sort"), 1, 100)
+		items, err := h.Service.ExportPages(ctx, appID, q.Get("from"), q.Get("to"), q.Get("sort"))
 		if err != nil {
 			writeReportError(w, err)
 			return
 		}
 		writeCSV(w, "pages", appID, q.Get("from"), q.Get("to"),
-			[]string{"url", "pv", "uv", "sessions"}, pagesCSVRows(res.Items))
+			[]string{"url", "pv", "uv", "sessions"}, pagesCSVRows(items))
+		return
+	}
+	page, pageSize, ok := pageParams(w, r)
+	if !ok {
 		return
 	}
 	res, err := h.Service.Pages(ctx, appID, q.Get("from"), q.Get("to"), q.Get("sort"), page, pageSize)
@@ -158,18 +157,18 @@ func (h *Handler) EntryPages(w http.ResponseWriter, r *http.Request) {
 	}
 	defer cancel()
 	q := r.URL.Query()
-	page, pageSize, ok := pageParams(w, r)
-	if !ok {
-		return
-	}
 	if wantCSV(r) {
-		res, err := h.Service.EntryPages(ctx, appID, q.Get("from"), q.Get("to"), 1, 100)
+		items, err := h.Service.ExportEntryPages(ctx, appID, q.Get("from"), q.Get("to"))
 		if err != nil {
 			writeReportError(w, err)
 			return
 		}
 		writeCSV(w, "entry-pages", appID, q.Get("from"), q.Get("to"),
-			[]string{"url", "sessions", "bounces", "bounce_rate", "share"}, entryCSVRows(res.Items))
+			[]string{"url", "sessions", "bounces", "bounce_rate", "share"}, entryCSVRows(items))
+		return
+	}
+	page, pageSize, ok := pageParams(w, r)
+	if !ok {
 		return
 	}
 	res, err := h.Service.EntryPages(ctx, appID, q.Get("from"), q.Get("to"), page, pageSize)
@@ -188,18 +187,18 @@ func (h *Handler) ExitPages(w http.ResponseWriter, r *http.Request) {
 	}
 	defer cancel()
 	q := r.URL.Query()
-	page, pageSize, ok := pageParams(w, r)
-	if !ok {
-		return
-	}
 	if wantCSV(r) {
-		res, err := h.Service.ExitPages(ctx, appID, q.Get("from"), q.Get("to"), 1, 100)
+		items, err := h.Service.ExportExitPages(ctx, appID, q.Get("from"), q.Get("to"))
 		if err != nil {
 			writeReportError(w, err)
 			return
 		}
 		writeCSV(w, "exit-pages", appID, q.Get("from"), q.Get("to"),
-			[]string{"url", "sessions", "share"}, exitCSVRows(res.Items))
+			[]string{"url", "sessions", "share"}, exitCSVRows(items))
+		return
+	}
+	page, pageSize, ok := pageParams(w, r)
+	if !ok {
 		return
 	}
 	res, err := h.Service.ExitPages(ctx, appID, q.Get("from"), q.Get("to"), page, pageSize)

@@ -95,7 +95,7 @@ func (s *Store) GetPages(ctx context.Context, appID string, from, to time.Time, 
 	}
 	rows, err := s.pool.Query(ctx, `SELECT url, SUM(pv), SUM(uv), SUM(sessions)
 		FROM daily_page_stats WHERE app_id = $1 AND stat_date BETWEEN $2 AND $3
-		GROUP BY url ORDER BY `+order+` DESC, url LIMIT $4 OFFSET $5`,
+		GROUP BY url ORDER BY `+order+` DESC, url LIMIT NULLIF($4::int, 0) OFFSET $5`,
 		appID, statDate(from), statDate(to), limit, offset)
 	if err != nil {
 		return nil, 0, err
@@ -111,6 +111,9 @@ func (s *Store) GetPages(ctx context.Context, appID string, from, to time.Time, 
 	}
 	if err := rows.Err(); err != nil {
 		return nil, 0, err
+	}
+	if limit == 0 {
+		return out, 0, nil
 	}
 	var total int
 	err = s.pool.QueryRow(ctx, `SELECT COUNT(DISTINCT url) FROM daily_page_stats
@@ -160,7 +163,7 @@ func getPagesBySessionColumn(ctx context.Context, db DBTX, column, appID string,
 		SUM(COUNT(*)) OVER () AS total_sessions
 		FROM sessions
 		WHERE app_id = $1 AND started_at >= $2 AND started_at < $3
-		GROUP BY `+column+` ORDER BY sessions DESC, `+column+` LIMIT $4 OFFSET $5`,
+		GROUP BY `+column+` ORDER BY sessions DESC, `+column+` LIMIT NULLIF($4::int, 0) OFFSET $5`,
 		appID, start, end, limit, offset)
 	if err != nil {
 		return nil, 0, err
@@ -176,6 +179,9 @@ func getPagesBySessionColumn(ctx context.Context, db DBTX, column, appID string,
 	}
 	if err := rows.Err(); err != nil {
 		return nil, 0, err
+	}
+	if limit == 0 {
+		return out, 0, nil
 	}
 	var total int
 	err = db.QueryRow(ctx, `SELECT COUNT(DISTINCT `+column+`) FROM sessions

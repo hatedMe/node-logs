@@ -77,6 +77,10 @@ func TestReportQueries(t *testing.T) {
 	if err != nil || total != 2 || len(paged) != 1 || paged[0].URL != "/b" {
 		t.Errorf("页面分页错误: total=%d pages=%+v err=%v", total, paged, err)
 	}
+	all, _, err := s.GetPages(ctx, "800800", day1, day1, "pv", 0, 0)
+	if err != nil || len(all) != 2 || all[0].URL != "/a" || all[1].URL != "/b" {
+		t.Fatalf("全量页面排行应包含两个并列页面并按 URL 排序: %+v, %v", all, err)
+	}
 	byUV, _, err := s.GetPages(ctx, "800800", day1, day2, "uv", 10, 0)
 	if err != nil || byUV[0].URL != "/a" {
 		t.Errorf("按 UV 排序错误: %+v err=%v", byUV, err)
@@ -152,6 +156,15 @@ func TestEntryExitPages(t *testing.T) {
 	}
 	if r := byURL["/buy"]; r.Sessions != 1 {
 		t.Errorf("退出页 /buy 应为 1 会话: %+v", r)
+	}
+
+	allEntry, _, err := s.GetEntryPages(ctx, "800800", day1, day1, 0, 0)
+	if err != nil || len(allEntry) != 2 || allEntry[0].URL != "/home" || allEntry[1].TotalSessions != 3 {
+		t.Fatalf("全量入口页或占比分母错误: %+v, %v", allEntry, err)
+	}
+	allExit, _, err := s.GetExitPages(ctx, "800800", day1, day1, 0, 0)
+	if err != nil || len(allExit) != 3 || allExit[0].URL != "/ad" || allExit[1].URL != "/buy" || allExit[2].URL != "/home" || allExit[2].TotalSessions != 3 {
+		t.Fatalf("全量退出页排序或分母错误: %+v, %v", allExit, err)
 	}
 
 	// 分页：每页 2 条时首页应包含 /home 与次高项。
