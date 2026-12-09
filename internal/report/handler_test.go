@@ -169,6 +169,15 @@ func TestHandlerDevicesOK(t *testing.T) {
 	}
 }
 
+func TestHandlerSourcesRejectsInvalidDate(t *testing.T) {
+	q := &stubQuerier{}
+	h := &Handler{Service: testService(q)}
+	chain := testChain(t, q, ownedGetter(), h.Sources)
+	if status, _ := getJSON(t, chain, "/api/v1/reports/sources?app_id=800800&from=bad&to=2026-11-12"); status != http.StatusBadRequest {
+		t.Fatalf("非法日期应返回 400，实际 %d", status)
+	}
+}
+
 func TestHandlerSourcesEmpty(t *testing.T) {
 	q := &stubQuerier{}
 	h := &Handler{Service: testService(q)}

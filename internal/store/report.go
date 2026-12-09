@@ -198,3 +198,35 @@ func sessionWindow(from, to time.Time) (time.Time, time.Time) {
 	end := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, 1)
 	return start, end
 }
+
+// SourceRow 是查询区间内一类流量来源的会话数。
+type SourceRow struct {
+	Kind, Host string
+	Sessions   int64
+}
+
+// GetSources 汇总已归因来源，并把总会话中的缺额归入未知。
+func (s *Store) GetSources(ctx context.Context, appID string, from, to time.Time) ([]SourceRow, error) {
+	rows, err := s.pool.Query(ctx, `WITH attributed AS (
+   SELECT kind, host, SUM(sessions)::bigint AS sessions FROM daily_source_stats
+   WHERE app_id = $1 AND stat_date BETWEEN $2 AND $3 GROUP BY kind, host
+ ), missing AS (
+   SELECT ((SELECT COALESCE(SUM(sessions),0) FROM daily_stats WHERE app_id = $1 AND stat_date BETWEEN $2 AND $3)
+     - (SELECT COALESCE(SUM(sessions),0) FROM attributed))::bigint AS sessions
+ ) SELECT kind, host, sessions FROM attributed
+ UNION ALL SELECT 'unknown', '', sessions FROM missing WHERE sessions > 0
+ ORDER BY sessions DESC, kind, host`, appID, statDate(from), statDate(to))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SourceRow
+	for rows.Next() {
+		var r SourceRow
+		if err := rows.Scan(&r.Kind, &r.Host, &r.Sessions); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}

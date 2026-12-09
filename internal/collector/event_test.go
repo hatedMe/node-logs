@@ -276,3 +276,21 @@ func TestJSONScalarNested(t *testing.T) {
 		t.Errorf("嵌套对象应序列化为 JSON，实际为 %q", got)
 	}
 }
+
+func TestNormalizeTrafficSource(t *testing.T) {
+	for _, tc := range []struct{ query, kind, host string }{
+		{"", "", ""}, {"&ref_host=", "direct", ""},
+		{"&ref_host=EXAMPLE.COM", "internal", ""}, {"&ref_host=Example.org", "external", "example.org"},
+		{"&ref_host=example.com&dm=click", "", ""},
+		{"&ref_host=example.org%2Fsecret", "", ""}, {"&ref_host=example.org:443", "", ""}, {"&ref_host=user@example.org", "", ""},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/api/v1/collect?pvid=800800"+tc.query+"&dm=example.com:8443", nil)
+		e, err := testNormalizer().Normalize(r)
+		if err != nil || e.SourceKind != tc.kind || e.SourceHost != tc.host {
+			t.Errorf("%q: got (%q, %q, %v)", tc.query, e.SourceKind, e.SourceHost, err)
+		}
+		if _, ok := e.Extra["ref_host"]; ok {
+			t.Error("ref_host leaked into Extra")
+		}
+	}
+}

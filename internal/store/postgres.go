@@ -86,8 +86,8 @@ func statDate(t time.Time) pgtype.Date {
 const insertRawEventSQL = `INSERT INTO raw_events
 	(event_id, app_id, visitor_id, session_id, url, arg, version, screen, lang, tz, domain,
 	 event_time, received_at, ua, ip_hash, browser_name, browser_version,
-	 system, system_version, device_type, extra)
-	VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21::jsonb)
+	 system, system_version, device_type, extra, source_kind, source_host)
+	VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21::jsonb,$22,$23)
 	ON CONFLICT (app_id, event_id) DO NOTHING
 	RETURNING event_id`
 
@@ -104,7 +104,7 @@ func rawEventArgs(e RawEvent) ([]any, error) {
 		e.EventID, e.AppID, e.VisitorID, e.SessionID, e.URL, e.Arg, e.Version,
 		e.Screen, e.Lang, e.TZ, e.Domain, e.EventTime, e.ReceivedAt, e.UA,
 		e.IPHash, e.BrowserName, e.BrowserVer, e.System, e.SystemVer,
-		e.DeviceType, string(raw),
+		e.DeviceType, string(raw), e.SourceKind, e.SourceHost,
 	}, nil
 }
 
@@ -532,4 +532,17 @@ func (s *Store) ExtendSession(ctx context.Context, sessionID string, endedAt tim
 // ExtendSession 延长会话并返回延长后的事件数。
 func (t *Tx) ExtendSession(ctx context.Context, sessionID string, endedAt time.Time, exitURL string) (int64, error) {
 	return extendSession(ctx, t.tx, sessionID, endedAt, exitURL)
+}
+
+// UpsertSourceStats 保存会话来源日聚合增量。
+func (t *Tx) UpsertSourceStats(ctx context.Context, appID string, date time.Time, sources []SourceDelta) error {
+	for _, row := range sources {
+		_, err := t.tx.Exec(ctx, `INSERT INTO daily_source_stats (app_id, stat_date, kind, host, sessions)
+    VALUES ($1,$2,$3,$4,$5) ON CONFLICT (app_id, stat_date, kind, host)
+    DO UPDATE SET sessions = daily_source_stats.sessions + EXCLUDED.sessions`, appID, statDate(date), row.Kind, row.Host, row.Sessions)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }

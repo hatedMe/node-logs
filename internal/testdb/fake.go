@@ -241,3 +241,7 @@ func (f *FakeStore) UpsertDeviceStats(_ context.Context, appID string, date time
 	}
 	return nil
 }
+
+func (f *FakeStore) UpsertSourceStats(_ context.Context, _ string, _ time.Time, _ []store.SourceDelta) error {
+	return nil
+}

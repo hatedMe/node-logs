@@ -5,17 +5,19 @@ import "time"
 
 // RawEvent 是采集流水线统一的事件结构，对应 raw_events 表。
 type RawEvent struct {
-	EventID   string
-	AppID     string
-	VisitorID string
-	SessionID string
-	URL       string
-	Arg       string
-	Version   string
-	Screen    string
-	Lang      string
-	TZ        string
-	Domain    string
+	EventID    string
+	AppID      string
+	VisitorID  string
+	SessionID  string
+	URL        string
+	Arg        string
+	Version    string
+	Screen     string
+	Lang       string
+	TZ         string
+	Domain     string
+	SourceKind string
+	SourceHost string
 
 	EventTime  time.Time
 	ReceivedAt time.Time
@@ -102,6 +104,12 @@ type StatsDelta struct {
 
 	Pages   []PageDelta
 	Devices []DeviceDelta
+}
+
+// SourceDelta 是某个来源的新增会话数。
+type SourceDelta struct {
+	Kind, Host string
+	Sessions   int64
 }
 
 // PageDelta 是单个页面的聚合增量。

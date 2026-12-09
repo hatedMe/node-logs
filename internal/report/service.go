@@ -10,6 +10,7 @@ import (
 
 // Querier 是报表查询依赖的存储子集；*store.Store 已实现。
 type Querier interface {
+	GetSources(ctx context.Context, appID string, from, to time.Time) ([]store.SourceRow, error)
 	GetOverview(ctx context.Context, appID string, from, to time.Time) (store.OverviewRow, error)
 	GetTrend(ctx context.Context, appID string, from, to time.Time) ([]store.TrendRow, error)
 	GetPages(ctx context.Context, appID string, from, to time.Time, sort string, limit, offset int) ([]store.PageRow, int, error)
@@ -362,4 +363,28 @@ func (s *Service) exitPages(ctx context.Context, appID, fromStr, toStr string, p
 		AppID: appID, From: fromStr, To: toStr,
 		Total: total, Page: page, PageSize: pageSize, Items: items,
 	}, nil
+}
+
+// SourceItem 表示一种来源的会话统计。
+type SourceItem struct {
+	Kind     string `json:"kind"`
+	Host     string `json:"host"`
+	Sessions int64  `json:"sessions"`
+}
+
+// Sources 查询日期区间内的来源会话数。
+func (s *Service) Sources(ctx context.Context, appID, fromStr, toStr string) ([]SourceItem, error) {
+	from, to, err := s.parseRange(fromStr, toStr)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.DB.GetSources(ctx, appID, from, to)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]SourceItem, 0, len(rows))
+	for _, r := range rows {
+		items = append(items, SourceItem{Kind: r.Kind, Host: r.Host, Sessions: r.Sessions})
+	}
+	return items, nil
 }

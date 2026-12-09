@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,7 +31,7 @@ const maxUABytes = 1024
 var knownParams = map[string]bool{
 	"dm": true, "pvid": true, "uvmark": true, "url": true, "arg": true,
 	"v": true, "scr": true, "lg": true, "tz": true, "d": true,
-	"event_id": true, "session_id": true, "fmt": true,
+	"ref_host": true, "event_id": true, "session_id": true, "fmt": true,
 }
 
 // EventNormalizer 将旧埋点参数转换为统一事件，并补充服务端字段。
@@ -95,7 +96,9 @@ func (n *EventNormalizer) Normalize(r *http.Request) (store.RawEvent, error) {
 		}
 	}
 
+	kind, host := trafficSource(params)
 	return store.RawEvent{
+		SourceKind: kind, SourceHost: host,
 		EventID:    eventID,
 		AppID:      appID,
 		VisitorID:  visitorID,
@@ -115,6 +118,46 @@ func (n *EventNormalizer) Normalize(r *http.Request) (store.RawEvent, error) {
 	}, nil
 }
 
+var sourceLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+func validSourceHost(host string) bool {
+	if len(host) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if !sourceLabel.MatchString(label) {
+			return false
+		}
+	}
+	return true
+}
+
+func trafficSource(params url.Values) (string, string) {
+	if !params.Has("ref_host") {
+		return "", ""
+	}
+	raw := params.Get("ref_host")
+	if raw == "" {
+		return "direct", ""
+	}
+	host := strings.TrimSuffix(strings.ToLower(raw), ".")
+	if !validSourceHost(host) {
+		return "", ""
+	}
+	current := params.Get("dm")
+	if h, _, err := net.SplitHostPort(current); err == nil {
+		current = h
+	}
+	current = strings.TrimSuffix(strings.ToLower(current), ".")
+	if current == "click" || !validSourceHost(current) {
+		return "", ""
+	}
+	if host == current {
+		return "internal", ""
+	}
+	return "external", host
+}
+
 // requestParams 合并 URL 查询、表单与 JSON 请求体；JSON 优先级最高。
 func requestParams(r *http.Request) (url.Values, error) {
 	// ParseForm 合并 URL 查询与 urlencoded 表单；JSON 体不受影响。
@@ -132,6 +175,12 @@ func requestParams(r *http.Request) (url.Values, error) {
 		return nil, fmt.Errorf("解析 JSON 请求体失败: %w", err)
 	}
 	for k, v := range body {
+		if k == "ref_host" {
+			if _, ok := v.(string); !ok {
+				params.Del(k)
+				continue
+			}
+		}
 		params.Set(k, jsonScalar(v))
 	}
 	return params, nil

@@ -151,3 +151,43 @@ func TestProcessConcurrentSameVisitor(t *testing.T) {
 		t.Errorf("唯一会话应包含全部 %d 个事件，实际为 %d", 2*perWorker, eventCount)
 	}
 }
+
+func TestSourceReportAcrossMidnight(t *testing.T) {
+	dsn := testdb.Prepare(t, "nodelogs_test_sources")
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	db, err := store.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, id := range []string{"800800", "800801"} {
+		if err := db.CreateApp(ctx, store.App{AppID: id, SecretKey: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	day := time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC)
+	next := day.AddDate(0, 0, 1)
+	b := &BatchProcessor{DB: db, Agg: &aggregation.Aggregator{SessionTimeout: 30 * time.Minute}}
+	start := batchEvent("a", "800800", "v1", "/a", next.Add(-time.Minute))
+	start.SourceKind, start.SourceHost = "external", "example.org"
+	follow := batchEvent("b", "800800", "v1", "/b", next.Add(time.Minute))
+	follow.SourceKind = "internal"
+	other := batchEvent("a", "800801", "v1", "/a", day)
+	other.SourceKind = "direct"
+	direct := batchEvent("c", "800800", "v2", "/", day)
+	direct.SourceKind = "direct"
+	for _, batch := range [][]store.RawEvent{{start, other, direct, batchEvent("d", "800800", "v3", "/", day)}, {follow, start}} {
+		if _, err := b.Process(ctx, batch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := db.GetSources(ctx, "800800", day, next)
+	if err != nil || len(rows) != 3 || rows[0] != (store.SourceRow{Kind: "direct", Sessions: 1}) || rows[1] != (store.SourceRow{Kind: "external", Host: "example.org", Sessions: 1}) || rows[2] != (store.SourceRow{Kind: "unknown", Sessions: 1}) {
+		t.Fatalf("来源归因错误: %+v, %v", rows, err)
+	}
+	rows, err = db.GetSources(ctx, "800800", next, next)
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("次日不应增加会话: %+v, %v", rows, err)
+	}
+}

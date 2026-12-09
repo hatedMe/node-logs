@@ -67,6 +67,19 @@ describe('siteH5 SDK（Go 采集器兼容）', () => {
     assert.equal(q.get('url'), '/home');
   });
 
+  it('仅上报来源域名，区分空来源与不可读来源', () => {
+    const win = createWindow();
+    win.URL = URL;
+    const sdk = loadSDK(win);
+    for (const [referrer, expected] of [
+      ['https://example.org:8443/private?q=secret', 'example.org'], ['', ''], [undefined, null],
+    ]) {
+      win.document = { referrer };
+      sdk.pgv();
+      assert.equal(queryOf(win.__beacons.at(-1)).get('ref_host'), expected);
+    }
+  });
+
   it('每次上报携带 event_id 与 session_id；event_id 唯一、session 稳定', () => {
     const win = createWindow();
     delete win.navigator.sendBeacon;

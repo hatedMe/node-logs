@@ -93,6 +93,8 @@ func EncodeEvent(e store.RawEvent) (map[string]any, error) {
 		"lang":            e.Lang,
 		"tz":              e.TZ,
 		"domain":          e.Domain,
+		"source_kind":     e.SourceKind,
+		"source_host":     e.SourceHost,
 		"event_time_ms":   strconv.FormatInt(e.EventTime.UnixMilli(), 10),
 		"received_at_ms":  strconv.FormatInt(e.ReceivedAt.UnixMilli(), 10),
 		"ua":              e.UA,
@@ -137,6 +139,12 @@ func ParseEvent(values map[string]any) (store.RawEvent, error) {
 	e.Lang = str("lang")
 	e.TZ = str("tz")
 	e.Domain = str("domain")
+	e.SourceKind = str("source_kind")
+	e.SourceHost = str("source_host")
+	if !((e.SourceKind == "external" && e.SourceHost != "") ||
+		((e.SourceKind == "direct" || e.SourceKind == "internal") && e.SourceHost == "")) {
+		e.SourceKind, e.SourceHost = "", ""
+	}
 	e.UA = str("ua")
 	e.IPHash = str("ip_hash")
 	e.BrowserName = str("browser_name")

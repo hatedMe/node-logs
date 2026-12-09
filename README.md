@@ -14,7 +14,7 @@
 - 用户注册、JWT 登录、应用管理和应用属主校验
 - /healthz、/readyz、/metrics 运维接口
 
-来源统计接口目前保留为兼容入口，返回空数组；地域、运营商、留存率等能力尚未接入当前 Go 聚合链路。
+来源统计按会话入口归因；地域、运营商、留存率等能力尚未接入当前 Go 聚合链路。
 
 ## 技术架构
 
@@ -167,7 +167,11 @@ curl -X POST http://127.0.0.1:8080/api/v1/auth/login \
 | GET | /api/v1/reports/trend | 按日趋势 |
 | GET | /api/v1/reports/pages | 页面排行；sort=pv\|uv\|sessions，支持 page、page_size |
 | GET | /api/v1/reports/devices | 浏览器、系统、设备类型 PV |
-| GET | /api/v1/reports/sources | 当前返回空数组，保留兼容性 |
+| GET | /api/v1/reports/sources | 会话来源，按会话数降序 |
+
+日趋势包含区间内每个 UTC 日期，无数据日计数为 0、跳出率为 null。页面、入口页和退出页的 `format=csv` 导出忽略分页参数，返回查询区间内的完整排行。
+
+SDK 的可选字段 `ref_host` 只发送来源 hostname；空字符串表示浏览器未提供 referrer，缺省或非法值归入未知。`/sources` 返回 `kind`（`external`、`internal`、`direct`、`unknown`）、`host`（仅外部来源非空）和 `sessions`。旧 SDK 与历史数据归入未知，不回填。部署时先更新 Go server 和 worker，再发布新版 SDK。
 
 示例：
 

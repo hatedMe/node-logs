@@ -111,6 +111,29 @@ func TestParseEventMissingFields(t *testing.T) {
 	}
 }
 
+func TestSourceFieldsRoundTrip(t *testing.T) {
+	e := testEvent()
+	e.SourceKind, e.SourceHost = "external", "example.org"
+	values, err := EncodeEvent(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ParseEvent(values)
+	if err != nil || got.SourceKind != "external" || got.SourceHost != "example.org" {
+		t.Fatalf("来源字段往返错误: %q %q %v", got.SourceKind, got.SourceHost, err)
+	}
+	delete(values, "source_host")
+	got, err = ParseEvent(values)
+	if err != nil || got.SourceKind != "" || got.SourceHost != "" {
+		t.Fatalf("不完整的来源应降级为未知: %q %q %v", got.SourceKind, got.SourceHost, err)
+	}
+	delete(values, "source_kind")
+	got, err = ParseEvent(values)
+	if err != nil || got.SourceKind != "" || got.SourceHost != "" {
+		t.Fatalf("旧消息应作未知来源: %q %q %v", got.SourceKind, got.SourceHost, err)
+	}
+}
+
 func TestPoolStats(t *testing.T) {
 	p, cleanup := testProducer(t)
 	defer cleanup()

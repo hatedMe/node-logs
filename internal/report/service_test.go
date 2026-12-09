@@ -10,6 +10,7 @@ import (
 )
 
 type stubQuerier struct {
+	sources  []store.SourceRow
 	overview store.OverviewRow
 	trend    []store.TrendRow
 	pages    []store.PageRow
@@ -20,6 +21,10 @@ type stubQuerier struct {
 	exit     []store.PageSessionRow
 	exitTot  int
 	err      error
+}
+
+func (s *stubQuerier) GetSources(_ context.Context, _ string, _, _ time.Time) ([]store.SourceRow, error) {
+	return s.sources, s.err
 }
 
 func (s *stubQuerier) GetOverview(_ context.Context, _ string, _, _ time.Time) (store.OverviewRow, error) {

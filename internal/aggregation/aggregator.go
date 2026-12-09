@@ -19,6 +19,7 @@ type Store interface {
 	InsertPageVisitorIfNew(ctx context.Context, key store.PageVisitorKey) (bool, error)
 	InsertPageSessionIfNew(ctx context.Context, key store.PageSessionKey) (bool, error)
 	InsertDeviceVisitorIfNew(ctx context.Context, key store.DeviceVisitorKey) (bool, error)
+	UpsertSourceStats(ctx context.Context, appID string, date time.Time, sources []store.SourceDelta) error
 	UpsertDailyStats(ctx context.Context, delta store.StatsDelta) error
 	UpsertPageStats(ctx context.Context, appID string, date time.Time, pages []store.PageDelta) error
 	UpsertDeviceStats(ctx context.Context, appID string, date time.Time, devices []store.DeviceDelta) error
@@ -155,6 +156,8 @@ func (a *Aggregator) ApplyWithSessions(ctx context.Context, db Store, events []s
 		return i
 	}
 
+	type sourceKey struct{ kind, host string }
+	sources := make(map[groupKey]map[sourceKey]int64)
 	tracker := session.NewTracker(a.SessionTimeout)
 	for _, e := range ordered {
 		day := statDay(e.EventTime)
@@ -179,6 +182,13 @@ func (a *Aggregator) ApplyWithSessions(ctx context.Context, db Store, events []s
 			AppID: e.AppID, EventID: e.EventID, SessionID: asg.SessionID,
 		})
 		deltas[gi].Sessions += asg.SessionsDelta
+		if asg.IsNew && e.SourceKind != "" {
+			group := groupKey{appID: e.AppID, day: day}
+			if sources[group] == nil {
+				sources[group] = make(map[sourceKey]int64)
+			}
+			sources[group][sourceKey{e.SourceKind, e.SourceHost}]++
+		}
 		bi := ensure(e.AppID, statDay(asg.BounceDate))
 		deltas[bi].Bounces += asg.BounceDelta
 
@@ -225,6 +235,21 @@ func (a *Aggregator) ApplyWithSessions(ctx context.Context, db Store, events []s
 		}
 		if err := db.UpsertPageStats(ctx, d.AppID, d.Date, d.Pages); err != nil {
 			return nil, err
+		}
+		if counts := sources[groupKey{appID: d.AppID, day: d.Date}]; len(counts) > 0 {
+			rows := make([]store.SourceDelta, 0, len(counts))
+			for k, n := range counts {
+				rows = append(rows, store.SourceDelta{Kind: k.kind, Host: k.host, Sessions: n})
+			}
+			sort.Slice(rows, func(i, j int) bool {
+				if rows[i].Kind != rows[j].Kind {
+					return rows[i].Kind < rows[j].Kind
+				}
+				return rows[i].Host < rows[j].Host
+			})
+			if err := db.UpsertSourceStats(ctx, d.AppID, d.Date, rows); err != nil {
+				return nil, err
+			}
 		}
 		if err := db.UpsertDeviceStats(ctx, d.AppID, d.Date, d.Devices); err != nil {
 			return nil, err

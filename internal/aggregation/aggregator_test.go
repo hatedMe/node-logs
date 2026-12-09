@@ -459,3 +459,7 @@ func TestApplyEmpty(t *testing.T) {
 		t.Errorf("空批次应直接成功: %v", err)
 	}
 }
+
+func (f *fakeStore) UpsertSourceStats(_ context.Context, _ string, _ time.Time, _ []store.SourceDelta) error {
+	return nil
+}

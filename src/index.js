@@ -92,6 +92,14 @@
 			d: Date.now(),
 			random: safe(function () { return Math.random().toString().slice(2, 24); }, '')
 		};
+		var refHost = safe(function () {
+			var ref = global.document.referrer;
+			if (ref === '') return '';
+			if (typeof ref !== 'string') return null;
+			var parsed = new global.URL(ref);
+			return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.hostname : null;
+		}, null);
+		if (refHost !== null) params.ref_host = refHost;
 		if (overrides) {
 			for (var k in overrides) {
 				if (Object.prototype.hasOwnProperty.call(overrides, k)) params[k] = overrides[k];

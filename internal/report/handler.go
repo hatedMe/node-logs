@@ -209,13 +209,20 @@ func (h *Handler) ExitPages(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteSuccess(w, res)
 }
 
-// Sources 处理 GET /api/v1/reports/sources；来源维度暂未采集，稳定返回空数组。
+// Sources 处理 GET /api/v1/reports/sources。
 func (h *Handler) Sources(w http.ResponseWriter, r *http.Request) {
-	if auth.AppFromContext(r.Context()) == nil {
-		httpx.WriteError(w, http.StatusUnauthorized, "缺少登录 token")
+	appID, ctx, cancel := h.appID(w, r)
+	if appID == "" {
 		return
 	}
-	httpx.WriteSuccess(w, []any{})
+	defer cancel()
+	q := r.URL.Query()
+	items, err := h.Service.Sources(ctx, appID, q.Get("from"), q.Get("to"))
+	if err != nil {
+		writeReportError(w, err)
+		return
+	}
+	httpx.WriteSuccess(w, items)
 }
 
 func atoiOr(raw string, def int) (int, error) {
