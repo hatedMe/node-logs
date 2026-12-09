@@ -71,6 +71,16 @@ type Service struct {
 // errAppIDConflict 表示应用 ID 分配冲突，可重试。
 var errAppIDConflict = errors.New("app: 应用 ID 冲突")
 
+// 注册输入约束。密码上限对齐 bcrypt 的 72 字节明文限制（超出会报错成 500），
+// 下限拒绝弱口令；用户名限长防止滥用。
+const (
+	maxUsernameRunes = 64
+	maxShortRunes    = 64
+	maxDomainRunes   = 255
+	minPasswordRunes = 6
+	maxPasswordBytes = 72
+)
+
 // Register 创建用户与首个应用；用户名已存在时返回 409。
 func (s *Service) Register(ctx context.Context, req RegisterRequest) (*store.App, error) {
 	req.Name = strings.TrimSpace(req.Name)
@@ -78,6 +88,13 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*store.App
 	req.Username = strings.TrimSpace(req.Username)
 	if req.Name == "" || req.Category == "" || req.Username == "" || req.Password == "" {
 		return nil, &Error{Code: 400, Msg: "缺少必传参数：name、category、username、password"}
+	}
+	if err := validateCredentials(req.Username, req.Password); err != nil {
+		return nil, err
+	}
+	if len([]rune(req.Name)) > maxShortRunes || len([]rune(req.Category)) > maxShortRunes ||
+		len([]rune(req.Domain)) > maxDomainRunes {
+		return nil, &Error{Code: 400, Msg: "name、category 或 domain 超长"}
 	}
 	hash, err := auth.Hash(req.Password)
 	if err != nil {
@@ -173,6 +190,10 @@ func (s *Service) CreateApp(ctx context.Context, owner string, req CreateAppRequ
 	if req.Name == "" {
 		return nil, &Error{Code: 400, Msg: "缺少必传参数：name"}
 	}
+	if len([]rune(req.Name)) > maxShortRunes || len([]rune(req.Category)) > maxShortRunes ||
+		len([]rune(req.Domain)) > maxDomainRunes {
+		return nil, &Error{Code: 400, Msg: "name、category 或 domain 超长"}
+	}
 	var app *store.App
 	for range 3 {
 		var done *store.App
@@ -197,6 +218,20 @@ func (s *Service) CreateApp(ctx context.Context, owner string, req CreateAppRequ
 		return nil, errors.New("app: 分配应用 ID 冲突，请重试")
 	}
 	return app, nil
+}
+
+// validateCredentials 校验用户名与密码的长度约束。
+func validateCredentials(username, password string) error {
+	if n := len([]rune(username)); n == 0 || n > maxUsernameRunes {
+		return &Error{Code: 400, Msg: "用户名长度须在 1-64 字符"}
+	}
+	if n := len([]rune(password)); n < minPasswordRunes {
+		return &Error{Code: 400, Msg: "密码至少 6 个字符"}
+	}
+	if len(password) > maxPasswordBytes {
+		return &Error{Code: 400, Msg: "密码过长（上限 72 字节）"}
+	}
+	return nil
 }
 
 func createAppInTx(ctx context.Context, tx *store.Tx, owner, name, category, domain string) (*store.App, error) {

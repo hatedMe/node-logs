@@ -18,6 +18,7 @@ type Store interface {
 	InsertIPIfNew(ctx context.Context, key store.IPKey) (bool, error)
 	InsertPageVisitorIfNew(ctx context.Context, key store.PageVisitorKey) (bool, error)
 	InsertPageSessionIfNew(ctx context.Context, key store.PageSessionKey) (bool, error)
+	InsertDeviceVisitorIfNew(ctx context.Context, key store.DeviceVisitorKey) (bool, error)
 	UpsertDailyStats(ctx context.Context, delta store.StatsDelta) error
 	UpsertPageStats(ctx context.Context, appID string, date time.Time, pages []store.PageDelta) error
 	UpsertDeviceStats(ctx context.Context, appID string, date time.Time, devices []store.DeviceDelta) error
@@ -101,12 +102,12 @@ func (a *Aggregator) Apply(ctx context.Context, db Store, events []store.RawEven
 	return err
 }
 
-// ApplyWithSessions 与 Apply 相同，并额外返回 event_id 到服务端会话 ID 的映射，
-// 供调用方回填原始事件的 session_id。
-func (a *Aggregator) ApplyWithSessions(ctx context.Context, db Store, events []store.RawEvent) (map[string]string, error) {
-	mapping := map[string]string{}
+// ApplyWithSessions 与 Apply 相同，并额外返回事件到服务端会话 ID 的回填项，
+// 供调用方回填原始事件的 session_id。event_id 仅在应用内唯一，回填项带 AppID 定位。
+func (a *Aggregator) ApplyWithSessions(ctx context.Context, db Store, events []store.RawEvent) ([]store.SessionUpdate, error) {
+	var updates []store.SessionUpdate
 	if len(events) == 0 {
-		return mapping, nil
+		return updates, nil
 	}
 	ordered := make([]store.RawEvent, len(events))
 	copy(ordered, events)
@@ -130,6 +131,16 @@ func (a *Aggregator) ApplyWithSessions(ctx context.Context, db Store, events []s
 		}
 		pageOf[k] = m
 	}
+	devOf := map[groupKey]map[string]int{}
+	for i := range deltas {
+		d := &deltas[i]
+		k := groupKey{appID: d.AppID, day: statDay(d.Date)}
+		m := map[string]int{}
+		for j := range d.Devices {
+			m[deltas[i].Devices[j].Dimension+"\x00"+deltas[i].Devices[j].Value] = j
+		}
+		devOf[k] = m
+	}
 	// 跳出回扣可能归因到批内无事件的日期（跨天会话），按需创建空增量。
 	ensure := func(appID string, day time.Time) int {
 		k := groupKey{appID: appID, day: day}
@@ -140,6 +151,7 @@ func (a *Aggregator) ApplyWithSessions(ctx context.Context, db Store, events []s
 		i := len(deltas) - 1
 		byGroup[k] = i
 		pageOf[k] = map[string]int{}
+		devOf[k] = map[string]int{}
 		return i
 	}
 
@@ -163,7 +175,9 @@ func (a *Aggregator) ApplyWithSessions(ctx context.Context, db Store, events []s
 		if err != nil {
 			return nil, err
 		}
-		mapping[e.EventID] = asg.SessionID
+		updates = append(updates, store.SessionUpdate{
+			AppID: e.AppID, EventID: e.EventID, SessionID: asg.SessionID,
+		})
 		deltas[gi].Sessions += asg.SessionsDelta
 		bi := ensure(e.AppID, statDay(asg.BounceDate))
 		deltas[bi].Bounces += asg.BounceDelta
@@ -180,6 +194,29 @@ func (a *Aggregator) ApplyWithSessions(ctx context.Context, db Store, events []s
 				deltas[gi].Pages[pi].Sessions++
 			}
 		}
+
+		// 设备维度 UV：按 (维度, 取值) × 当日访客去重，跨批次由唯一键保证。
+		info := eventUA(e)
+		for _, dv := range []store.DeviceDelta{
+			{Dimension: DimensionBrowser, Value: info.Browser},
+			{Dimension: DimensionSystem, Value: info.System},
+			{Dimension: DimensionDevice, Value: info.Device},
+		} {
+			di, ok := devOf[groupKey{appID: e.AppID, day: day}][dv.Dimension+"\x00"+dv.Value]
+			if !ok {
+				continue
+			}
+			isNew, err := db.InsertDeviceVisitorIfNew(ctx, store.DeviceVisitorKey{
+				AppID: e.AppID, Date: e.EventTime,
+				Dimension: dv.Dimension, Value: dv.Value, VisitorID: e.VisitorID,
+			})
+			if err != nil {
+				return nil, err
+			}
+			if isNew {
+				deltas[gi].Devices[di].UV++
+			}
+		}
 	}
 
 	for _, d := range deltas {
@@ -193,7 +230,7 @@ func (a *Aggregator) ApplyWithSessions(ctx context.Context, db Store, events []s
 			return nil, err
 		}
 	}
-	return mapping, nil
+	return updates, nil
 }
 
 // UAInfo 是 UA 解析结果。

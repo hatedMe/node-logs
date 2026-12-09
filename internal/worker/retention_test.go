@@ -9,9 +9,11 @@ import (
 )
 
 type fakePurgingStore struct {
-	calls atomic.Int64
-	days  atomic.Int64
-	err   error
+	calls    atomic.Int64
+	days     atomic.Int64
+	aggCalls atomic.Int64
+	aggDays  atomic.Int64
+	err      error
 }
 
 func (f *fakePurgingStore) PurgeRawEvents(ctx context.Context, days int) (int64, error) {
@@ -24,6 +26,43 @@ func (f *fakePurgingStore) PurgeRawEvents(ctx context.Context, days int) (int64,
 		return 0, f.err
 	}
 	return 7, nil
+}
+
+func (f *fakePurgingStore) PurgeAggregate(ctx context.Context, days int) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	f.aggCalls.Add(1)
+	f.aggDays.Store(int64(days))
+	if f.err != nil {
+		return 0, f.err
+	}
+	return 3, nil
+}
+
+func TestJanitorPurgesAggregateWhenConfigured(t *testing.T) {
+	store := &fakePurgingStore{}
+	j := &RetentionJanitor{Store: store, RetentionDays: 30, AggregateRetentionDays: 90, Interval: time.Hour}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	j.Run(ctx)
+	if got := store.aggCalls.Load(); got != 1 {
+		t.Fatalf("配置聚合保留后应启动清理 1 次，实际 %d 次", got)
+	}
+	if got := store.aggDays.Load(); got != 90 {
+		t.Fatalf("应透传聚合保留天数 90，实际 %d", got)
+	}
+}
+
+func TestJanitorSkipsAggregateWhenDisabled(t *testing.T) {
+	store := &fakePurgingStore{}
+	j := &RetentionJanitor{Store: store, RetentionDays: 30, AggregateRetentionDays: 0, Interval: time.Hour}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	j.Run(ctx)
+	if got := store.aggCalls.Load(); got != 0 {
+		t.Fatalf("聚合保留未配置时不应清理，实际 %d 次", got)
+	}
 }
 
 func TestJanitorRunsAtStartThenTicks(t *testing.T) {

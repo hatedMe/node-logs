@@ -16,6 +16,7 @@ func TestMigrateAppliesAll(t *testing.T) {
 		"apps", "users", "raw_events",
 		"daily_visitors", "daily_ips", "daily_stats", "daily_page_stats",
 		"daily_page_visitors", "daily_page_sessions", "daily_device_stats",
+		"daily_device_visitors",
 		"sessions",
 	}
 	for _, table := range tables {
@@ -47,15 +48,18 @@ func TestMigrationPrimaryKeys(t *testing.T) {
 	defer cancel()
 
 	cases := map[string][]string{
-		"apps":               {"app_id"},
-		"users":              {"id"},
-		"raw_events":         {"event_id"},
-		"daily_visitors":     {"app_id", "stat_date", "visitor_id"},
-		"daily_ips":          {"app_id", "stat_date", "ip_hash"},
-		"daily_stats":        {"app_id", "stat_date"},
-		"daily_page_stats":   {"app_id", "stat_date", "url"},
-		"sessions":           {"session_id"},
-		"daily_device_stats": {"app_id", "stat_date", "dimension", "value"},
+		"apps":                  {"app_id"},
+		"users":                 {"id"},
+		"raw_events":            {"app_id", "event_id"},
+		"daily_visitors":        {"app_id", "stat_date", "visitor_id"},
+		"daily_ips":             {"app_id", "stat_date", "ip_hash"},
+		"daily_stats":           {"app_id", "stat_date"},
+		"daily_page_stats":      {"app_id", "stat_date", "url"},
+		"sessions":              {"session_id"},
+		"daily_device_stats":    {"app_id", "stat_date", "dimension", "value"},
+		"daily_device_visitors": {"app_id", "stat_date", "dimension", "value", "visitor_id"},
+		"daily_page_visitors":   {"app_id", "stat_date", "url", "visitor_id"},
+		"daily_page_sessions":   {"app_id", "stat_date", "url", "session_id"},
 	}
 	for table, wantCols := range cases {
 		rows, err := pool.Query(ctx, `
@@ -98,8 +102,14 @@ func TestMigrationIndexes(t *testing.T) {
 
 	indexes := []string{
 		"idx_raw_events_app_time",
-		"idx_raw_events_received",
+		"idx_raw_events_event_time",
 		"idx_sessions_visitor",
+		"idx_sessions_started",
+		"idx_daily_visitors_date",
+		"idx_daily_ips_date",
+		"idx_daily_page_visitors_date",
+		"idx_daily_page_sessions_date",
+		"idx_daily_device_visitors_date",
 	}
 	for _, idx := range indexes {
 		var exists bool
@@ -111,6 +121,15 @@ func TestMigrationIndexes(t *testing.T) {
 		if !exists {
 			t.Errorf("迁移后缺少索引 %s", idx)
 		}
+	}
+	// 清理查询按 event_time 删除，received_at 索引无查询支撑，应被移除。
+	var stale bool
+	if err := pool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM pg_class WHERE relname = 'idx_raw_events_received' AND relkind = 'i')`).Scan(&stale); err != nil {
+		t.Fatalf("检查旧索引失败: %v", err)
+	}
+	if stale {
+		t.Error("idx_raw_events_received 未被清理索引修正移除")
 	}
 }
 

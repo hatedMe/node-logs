@@ -30,7 +30,7 @@ func testPool(t *testing.T) *pgxpool.Pool {
 	}
 	if _, err := pool.Exec(ctx, `TRUNCATE apps, users, raw_events, daily_visitors, daily_ips,
 		daily_stats, daily_page_stats, daily_page_visitors, daily_page_sessions,
-		daily_device_stats, sessions RESTART IDENTITY CASCADE`); err != nil {
+		daily_device_stats, daily_device_visitors, sessions RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatalf("清空测试数据库失败: %v", err)
 	}
 	return pool

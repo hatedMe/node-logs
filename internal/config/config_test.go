@@ -10,16 +10,19 @@ func clearEnv(t *testing.T) {
 	t.Helper()
 	for _, k := range []string{
 		"DATABASE_URL", "POSTGRES_DSN",
-		"HTTP_ADDR", "METRICS_ADDR",
+		"HTTP_ADDR", "LOG_LEVEL", "METRICS_ADDR", "METRICS_TOKEN",
 		"REDIS_ADDR", "REDIS_PASSWORD", "REDIS_DB",
 		"JWT_SECRET", "JWT_TTL",
 		"IP_SALT",
-		"RETENTION_DAYS",
+		"RETENTION_DAYS", "AGGREGATE_RETENTION_DAYS",
 		"BATCH_SIZE", "BATCH_TIMEOUT",
 		"SESSION_TIMEOUT",
 		"STREAM_NAME", "CONSUMER_GROUP", "DEAD_LETTER_STREAM",
 		"TRUST_PROXY_HEADERS",
-		"MAX_URL_LENGTH",
+		"MAX_URL_LENGTH", "MAX_EVENT_AGE",
+		"REQUIRE_COLLECT_SIG",
+		"RATE_LIMIT_COLLECT_RPS", "RATE_LIMIT_COLLECT_BURST",
+		"RATE_LIMIT_AUTH_RPS", "RATE_LIMIT_AUTH_BURST",
 		"REPORT_MAX_RANGE_DAYS", "REPORT_TIMEOUT",
 		"APP_CACHE_TTL",
 	} {
@@ -85,6 +88,24 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.AppCacheTTL != time.Minute {
 		t.Errorf("AppCacheTTL 默认值应为 1m，实际为 %v", cfg.AppCacheTTL)
 	}
+	if cfg.LogLevel != "info" {
+		t.Errorf("LogLevel 默认值应为 info，实际为 %q", cfg.LogLevel)
+	}
+	if cfg.MaxEventAge != 30*24*time.Hour {
+		t.Errorf("MaxEventAge 默认值应为 720h，实际为 %v", cfg.MaxEventAge)
+	}
+	if cfg.AggregateRetentionDays != 0 {
+		t.Errorf("AggregateRetentionDays 默认值应为 0（不清理），实际为 %d", cfg.AggregateRetentionDays)
+	}
+	if cfg.RequireCollectSig {
+		t.Error("RequireCollectSig 默认值应为 false")
+	}
+	if cfg.CollectRateLimit != 50 || cfg.CollectBurstLimit != 100 {
+		t.Errorf("采集限流默认值应为 50/100，实际为 %v/%d", cfg.CollectRateLimit, cfg.CollectBurstLimit)
+	}
+	if cfg.AuthRateLimit != 5 || cfg.AuthBurstLimit != 10 {
+		t.Errorf("鉴权限流默认值应为 5/10，实际为 %v/%d", cfg.AuthRateLimit, cfg.AuthBurstLimit)
+	}
 	if cfg.IPSalt != "" {
 		t.Errorf("IPSalt 不得有固定默认值（各部署必须独立配置），实际为 %q", cfg.IPSalt)
 	}
@@ -136,6 +157,15 @@ func TestLoadFull(t *testing.T) {
 	t.Setenv("DEAD_LETTER_STREAM", "events:test:dlq")
 	t.Setenv("TRUST_PROXY_HEADERS", "true")
 	t.Setenv("MAX_URL_LENGTH", "4096")
+	t.Setenv("MAX_EVENT_AGE", "48h")
+	t.Setenv("REQUIRE_COLLECT_SIG", "true")
+	t.Setenv("RATE_LIMIT_COLLECT_RPS", "12.5")
+	t.Setenv("RATE_LIMIT_COLLECT_BURST", "20")
+	t.Setenv("RATE_LIMIT_AUTH_RPS", "2")
+	t.Setenv("RATE_LIMIT_AUTH_BURST", "4")
+	t.Setenv("AGGREGATE_RETENTION_DAYS", "90")
+	t.Setenv("LOG_LEVEL", "debug")
+	t.Setenv("METRICS_TOKEN", "op-token")
 	t.Setenv("REPORT_MAX_RANGE_DAYS", "31")
 	t.Setenv("REPORT_TIMEOUT", "5s")
 	t.Setenv("APP_CACHE_TTL", "30s")
@@ -192,6 +222,27 @@ func TestLoadFull(t *testing.T) {
 	}
 	if cfg.AppCacheTTL != 30*time.Second {
 		t.Errorf("AppCacheTTL = %v", cfg.AppCacheTTL)
+	}
+	if cfg.MaxEventAge != 48*time.Hour {
+		t.Errorf("MaxEventAge = %v", cfg.MaxEventAge)
+	}
+	if !cfg.RequireCollectSig {
+		t.Error("RequireCollectSig 应为 true")
+	}
+	if cfg.CollectRateLimit != 12.5 || cfg.CollectBurstLimit != 20 {
+		t.Errorf("采集限流解析错误: %v/%d", cfg.CollectRateLimit, cfg.CollectBurstLimit)
+	}
+	if cfg.AuthRateLimit != 2 || cfg.AuthBurstLimit != 4 {
+		t.Errorf("鉴权限流解析错误: %v/%d", cfg.AuthRateLimit, cfg.AuthBurstLimit)
+	}
+	if cfg.AggregateRetentionDays != 90 {
+		t.Errorf("AggregateRetentionDays = %d", cfg.AggregateRetentionDays)
+	}
+	if cfg.LogLevel != "debug" {
+		t.Errorf("LogLevel = %q", cfg.LogLevel)
+	}
+	if cfg.MetricsToken != "op-token" {
+		t.Errorf("MetricsToken = %q", cfg.MetricsToken)
 	}
 }
 

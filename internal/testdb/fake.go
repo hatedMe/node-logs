@@ -12,13 +12,15 @@ import (
 // 它实现 worker.Store（aggregation.Store + 原始事件 + 应用查询）。
 type FakeStore struct {
 	Apps map[string]store.App
-	Raw  map[string]store.RawEvent
+	Raw  map[store.EventKey]store.RawEvent
 
 	visitors     map[store.VisitorKey]bool
 	ips          map[store.IPKey]bool
 	pageVisitors map[store.PageVisitorKey]bool
 	pageSessions map[store.PageSessionKey]bool
-	sessions     map[string]*store.Session
+	// deviceVisitors 是设备维度 UV 去重键。
+	deviceVisitors map[store.DeviceVisitorKey]bool
+	sessions       map[string]*store.Session
 
 	Daily   map[DayKey]*store.StatsDelta
 	Pages   map[PageKey]*store.PageDelta
@@ -51,14 +53,20 @@ type DeviceKey struct {
 // NewFakeStore 创建空内存存储。
 func NewFakeStore() *FakeStore {
 	return &FakeStore{
-		Apps: map[string]store.App{}, Raw: map[string]store.RawEvent{},
+		Apps: map[string]store.App{}, Raw: map[store.EventKey]store.RawEvent{},
 		visitors: map[store.VisitorKey]bool{}, ips: map[store.IPKey]bool{},
 		pageVisitors: map[store.PageVisitorKey]bool{}, pageSessions: map[store.PageSessionKey]bool{},
-		sessions: map[string]*store.Session{},
-		Daily:    map[DayKey]*store.StatsDelta{},
-		Pages:    map[PageKey]*store.PageDelta{},
-		Devices:  map[DeviceKey]int64{},
+		deviceVisitors: map[store.DeviceVisitorKey]bool{},
+		sessions:       map[string]*store.Session{},
+		Daily:          map[DayKey]*store.StatsDelta{},
+		Pages:          map[PageKey]*store.PageDelta{},
+		Devices:        map[DeviceKey]int64{},
 	}
+}
+
+// GetRaw 按 (app_id, event_id) 读取已落库事件；不存在时返回零值。
+func (f *FakeStore) GetRaw(appID, eventID string) store.RawEvent {
+	return f.Raw[store.EventKey{AppID: appID, EventID: eventID}]
 }
 
 // 确保 FakeStore 满足聚合与会话存储接口。
@@ -81,25 +89,27 @@ func (f *FakeStore) GetAppByID(_ context.Context, appID string) (*store.App, err
 	return &cp, nil
 }
 
-// InsertRawEventsReturning 写入新事件并返回新插入的 event_id。
-func (f *FakeStore) InsertRawEventsReturning(_ context.Context, events []store.RawEvent) ([]string, error) {
-	var inserted []string
+// InsertRawEventsReturning 写入新事件并返回新插入的事件键。
+func (f *FakeStore) InsertRawEventsReturning(_ context.Context, events []store.RawEvent) ([]store.EventKey, error) {
+	var inserted []store.EventKey
 	for _, e := range events {
-		if _, ok := f.Raw[e.EventID]; ok {
+		k := e.Key()
+		if _, ok := f.Raw[k]; ok {
 			continue
 		}
-		f.Raw[e.EventID] = e
-		inserted = append(inserted, e.EventID)
+		f.Raw[k] = e
+		inserted = append(inserted, k)
 	}
 	return inserted, nil
 }
 
 // UpdateRawSessionIDs 回填内存事件的会话 ID。
-func (f *FakeStore) UpdateRawSessionIDs(_ context.Context, pairs map[string]string) error {
-	for id, sid := range pairs {
-		if e, ok := f.Raw[id]; ok {
-			e.SessionID = sid
-			f.Raw[id] = e
+func (f *FakeStore) UpdateRawSessionIDs(_ context.Context, updates []store.SessionUpdate) error {
+	for _, u := range updates {
+		k := store.EventKey{AppID: u.AppID, EventID: u.EventID}
+		if e, ok := f.Raw[k]; ok {
+			e.SessionID = u.SessionID
+			f.Raw[k] = e
 		}
 	}
 	return nil
@@ -142,6 +152,16 @@ func (f *FakeStore) InsertPageSessionIfNew(_ context.Context, key store.PageSess
 		return false, nil
 	}
 	f.pageSessions[key] = true
+	return true, nil
+}
+
+// InsertDeviceVisitorIfNew 插入设备维度 UV 去重键。
+func (f *FakeStore) InsertDeviceVisitorIfNew(_ context.Context, key store.DeviceVisitorKey) (bool, error) {
+	key.Date = fakeDay(key.Date)
+	if f.deviceVisitors[key] {
+		return false, nil
+	}
+	f.deviceVisitors[key] = true
 	return true, nil
 }
 

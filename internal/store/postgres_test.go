@@ -75,8 +75,28 @@ func TestInsertRawEventsReturning(t *testing.T) {
 	if err != nil {
 		t.Fatalf("InsertRawEventsReturning 失败: %v", err)
 	}
-	if len(got) != 1 || got[0] != "evt-2" {
-		t.Errorf("应只返回新插入的 [evt-2]，实际为 %v", got)
+	if len(got) != 1 || got[0] != (EventKey{AppID: "800800", EventID: "evt-2"}) {
+		t.Errorf("应只返回新插入的 [{800800 evt-2}]，实际为 %v", got)
+	}
+}
+
+func TestInsertRawEventsSameEventIDAcrossApps(t *testing.T) {
+	s := testStore(t)
+	ensureApp(t, s, "800800")
+	ensureApp(t, s, "800801")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// event_id 只在应用内唯一：跨应用同名 event_id 必须各自落库。
+	got, err := s.InsertRawEventsReturning(ctx, []RawEvent{
+		testEvent("800800", "evt-1", "v1"),
+		testEvent("800801", "evt-1", "v1"),
+	})
+	if err != nil {
+		t.Fatalf("InsertRawEventsReturning 失败: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("跨应用同名 event_id 应插入 2 条，实际为 %v", got)
 	}
 }
 
@@ -90,7 +110,10 @@ func TestUpdateRawSessionIDs(t *testing.T) {
 	if err := s.InsertRawEvents(ctx, events); err != nil {
 		t.Fatalf("写入原始事件失败: %v", err)
 	}
-	err := s.UpdateRawSessionIDs(ctx, map[string]string{"evt-1": "sess-1", "evt-2": "sess-2"})
+	err := s.UpdateRawSessionIDs(ctx, []SessionUpdate{
+		{AppID: "800800", EventID: "evt-1", SessionID: "sess-1"},
+		{AppID: "800800", EventID: "evt-2", SessionID: "sess-2"},
+	})
 	if err != nil {
 		t.Fatalf("回填 session_id 失败: %v", err)
 	}
@@ -106,7 +129,7 @@ func TestUpdateRawSessionIDs(t *testing.T) {
 	if s1 != "sess-1" || s2 != "sess-2" {
 		t.Errorf("回填错误: %q %q", s1, s2)
 	}
-	if err := s.UpdateRawSessionIDs(ctx, map[string]string{}); err != nil {
+	if err := s.UpdateRawSessionIDs(ctx, nil); err != nil {
 		t.Errorf("空映射应直接成功: %v", err)
 	}
 }
@@ -285,6 +308,43 @@ func TestSessionLifecycle(t *testing.T) {
 	got, err = s.FindOpenSession(ctx, "800800", "v1", start.Add(60*time.Minute))
 	if err != nil || got != nil {
 		t.Fatalf("超时后应找不到会话，实际 (%v, %v)", got, err)
+	}
+}
+
+func TestExtendSessionOutOfOrder(t *testing.T) {
+	s := testStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	start := time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)
+
+	sess := Session{SessionID: "sess-1", AppID: "800800", VisitorID: "v1",
+		StartedAt: start, EndedAt: start, EventCount: 1, EntryURL: "/a", ExitURL: "/a"}
+	if err := s.InsertSession(ctx, sess); err != nil {
+		t.Fatalf("创建会话失败: %v", err)
+	}
+	if _, err := s.ExtendSession(ctx, "sess-1", start.Add(10*time.Minute), "/b"); err != nil {
+		t.Fatalf("延长会话失败: %v", err)
+	}
+	// 乱序补发的旧事件：只增加事件数，不得回退 ended_at 或覆盖更晚的 exit_url。
+	if _, err := s.ExtendSession(ctx, "sess-1", start.Add(2*time.Minute), "/stale"); err != nil {
+		t.Fatalf("乱序延长会话失败: %v", err)
+	}
+	var endedAt time.Time
+	var exitURL string
+	var count int64
+	if err := s.pool.QueryRow(ctx,
+		`SELECT ended_at, exit_url, event_count FROM sessions WHERE session_id = 'sess-1'`).
+		Scan(&endedAt, &exitURL, &count); err != nil {
+		t.Fatalf("读取会话失败: %v", err)
+	}
+	if !endedAt.Equal(start.Add(10 * time.Minute)) {
+		t.Errorf("乱序事件不应回退 ended_at，实际为 %v", endedAt)
+	}
+	if exitURL != "/b" {
+		t.Errorf("乱序事件不应覆盖更晚的 exit_url，实际为 %q", exitURL)
+	}
+	if count != 3 {
+		t.Errorf("乱序事件仍应计入事件数，实际 %d", count)
 	}
 }
 

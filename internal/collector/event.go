@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -36,6 +37,9 @@ var knownParams = map[string]bool{
 type EventNormalizer struct {
 	IPSalt            string
 	TrustProxyHeaders bool
+	// MaxEventAge 是允许的事件时间最早距今时长（防伪造历史时间污染统计）；
+	// <=0 表示不限制。回放久远历史数据时可临时调大。
+	MaxEventAge time.Duration
 	// Now 返回服务端当前时间；测试可注入固定时钟。
 	Now func() time.Time
 }
@@ -68,6 +72,9 @@ func (n *EventNormalizer) Normalize(r *http.Request) (store.RawEvent, error) {
 		}
 		eventTime = time.UnixMilli(ms).UTC()
 		if eventTime.After(now.Add(maxFutureSkew)) {
+			return store.RawEvent{}, fmt.Errorf("事件时间超出允许范围 d=%q", raw)
+		}
+		if maxAge := n.MaxEventAge; maxAge > 0 && eventTime.Before(now.Add(-maxAge)) {
 			return store.RawEvent{}, fmt.Errorf("事件时间超出允许范围 d=%q", raw)
 		}
 	}
@@ -147,21 +154,39 @@ func jsonScalar(v any) string {
 	case bool:
 		return strconv.FormatBool(v)
 	default:
+		// 嵌套对象/数组用 JSON 表示，避免 fmt.Sprint 产出 map[...] 脏字符串。
+		if raw, err := json.Marshal(v); err == nil {
+			return string(raw)
+		}
 		return fmt.Sprint(v)
 	}
 }
 
 // extraParams 收集归一化未消费的参数，上限 32 项、每项 256 字符。
+// sig/ts 参与签名校验，优先进入 Extra，不被其他参数挤出；
+// 其余键按字典序截断，保证同请求多次归一化结果一致。
 func extraParams(params url.Values) map[string]string {
 	extra := map[string]string{}
-	for k, vs := range params {
-		if knownParams[k] || len(vs) == 0 {
+	for _, k := range []string{"sig", "ts"} {
+		if vs := params[k]; len(vs) > 0 {
+			extra[k] = truncateRunes(vs[0], 256)
+		}
+	}
+	keys := make([]string, 0, len(params))
+	for k := range params {
+		if knownParams[k] || k == "sig" || k == "ts" {
 			continue
 		}
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
 		if len(extra) >= 32 {
 			break
 		}
-		extra[k] = truncateRunes(vs[0], 256)
+		if vs := params[k]; len(vs) > 0 {
+			extra[k] = truncateRunes(vs[0], 256)
+		}
 	}
 	return extra
 }
@@ -206,7 +231,12 @@ func ClientIP(r *http.Request, trustProxy bool) string {
 
 // HashIP 用 HMAC-SHA256（盐为 key）对 IP 求哈希，返回 64 位十六进制。
 // 明文 IP 只用于求哈希，不进入事件持久化字段。
+// 哈希前先归一化：IPv6 简写/全写与 IPv4 映射地址必须得到同一哈希，
+// 否则同一地址的不同写法会被计成多个独立 IP。
 func HashIP(ip, salt string) string {
+	if parsed := net.ParseIP(strings.TrimSpace(ip)); parsed != nil {
+		ip = parsed.String()
+	}
 	mac := hmac.New(sha256.New, []byte(salt))
 	mac.Write([]byte(ip))
 	return hex.EncodeToString(mac.Sum(nil))

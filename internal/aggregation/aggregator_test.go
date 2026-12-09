@@ -20,19 +20,22 @@ func testEvent(appID, eventID, visitorID, url string, at time.Time) store.RawEve
 
 // fakeStore 是内存去重实现，用于无 DB 单测。
 type fakeStore struct {
-	visitors     map[store.VisitorKey]bool
-	ips          map[store.IPKey]bool
-	pageVisitors map[store.PageVisitorKey]bool
-	pageSessions map[store.PageSessionKey]bool
-	sessions     map[string]*store.Session
-	daily        []store.StatsDelta
+	visitors       map[store.VisitorKey]bool
+	ips            map[store.IPKey]bool
+	pageVisitors   map[store.PageVisitorKey]bool
+	pageSessions   map[store.PageSessionKey]bool
+	deviceVisitors map[store.DeviceVisitorKey]bool
+	sessions       map[string]*store.Session
+	daily          []store.StatsDelta
+	devices        []store.DeviceDelta
 }
 
 func newFakeStore() *fakeStore {
 	return &fakeStore{
 		visitors: map[store.VisitorKey]bool{}, ips: map[store.IPKey]bool{},
 		pageVisitors: map[store.PageVisitorKey]bool{}, pageSessions: map[store.PageSessionKey]bool{},
-		sessions: map[string]*store.Session{},
+		deviceVisitors: map[store.DeviceVisitorKey]bool{},
+		sessions:       map[string]*store.Session{},
 	}
 }
 
@@ -77,6 +80,15 @@ func (f *fakeStore) InsertPageSessionIfNew(_ context.Context, key store.PageSess
 	return true, nil
 }
 
+func (f *fakeStore) InsertDeviceVisitorIfNew(_ context.Context, key store.DeviceVisitorKey) (bool, error) {
+	key.Date = dateKey(key.Date)
+	if f.deviceVisitors[key] {
+		return false, nil
+	}
+	f.deviceVisitors[key] = true
+	return true, nil
+}
+
 func (f *fakeStore) LockVisitor(_ context.Context, _, _ string) error {
 	return nil
 }
@@ -114,7 +126,8 @@ func (f *fakeStore) UpsertPageStats(_ context.Context, _ string, _ time.Time, _ 
 	return nil
 }
 
-func (f *fakeStore) UpsertDeviceStats(_ context.Context, _ string, _ time.Time, _ []store.DeviceDelta) error {
+func (f *fakeStore) UpsertDeviceStats(_ context.Context, _ string, _ time.Time, devices []store.DeviceDelta) error {
+	f.devices = append(f.devices, devices...)
 	return nil
 }
 
@@ -362,6 +375,54 @@ func TestApplyBounceToDatelessGroup(t *testing.T) {
 	}
 }
 
+func TestApplyDeviceUV(t *testing.T) {
+	a := &Aggregator{SessionTimeout: 30 * time.Minute}
+	db := newFakeStore()
+	ctx := context.Background()
+	at := time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)
+
+	// 同一访客 3 次 PV + 另一访客 1 次 PV：browser=Chrome 的 PV=4、UV=2。
+	events := []store.RawEvent{
+		testEvent("800800", "e1", "v1", "/a", at),
+		testEvent("800800", "e2", "v1", "/b", at.Add(time.Minute)),
+		testEvent("800800", "e3", "v1", "/c", at.Add(2*time.Minute)),
+		testEvent("800800", "e4", "v2", "/a", at),
+	}
+	if _, err := a.ApplyWithSessions(ctx, db, events); err != nil {
+		t.Fatalf("ApplyWithSessions 失败: %v", err)
+	}
+	var chrome *store.DeviceDelta
+	for i, d := range db.devices {
+		if d.Dimension == DimensionBrowser && d.Value == "Chrome" {
+			chrome = &db.devices[i]
+			break
+		}
+	}
+	if chrome == nil {
+		t.Fatal("应产出 browser=Chrome 的设备增量")
+	}
+	if chrome.PV != 4 || chrome.UV != 2 {
+		t.Errorf("Chrome 增量应为 PV=4 UV=2，实际 %+v", chrome)
+	}
+
+	// 跨批次重复访客不重复计 UV。
+	if _, err := a.ApplyWithSessions(ctx, db, []store.RawEvent{
+		testEvent("800800", "e5", "v1", "/d", at.Add(10*time.Minute)),
+	}); err != nil {
+		t.Fatalf("ApplyWithSessions 失败: %v", err)
+	}
+	// 跨批次重复访客不重复计 UV：第二批次的 Chrome 增量应为 UV=0（v1 已去重）。
+	var lastChrome *store.DeviceDelta
+	for i := range db.devices {
+		if db.devices[i].Dimension == DimensionBrowser && db.devices[i].Value == "Chrome" {
+			lastChrome = &db.devices[i] // 保留最后一条（本批增量按顺序 append）
+		}
+	}
+	if lastChrome == nil || lastChrome.UV != 0 || lastChrome.PV != 1 {
+		t.Errorf("第二批 Chrome 增量应为 PV=1 UV=0（v1 已去重），实际 %+v", lastChrome)
+	}
+}
+
 func TestApplyWithSessionsReturnsMapping(t *testing.T) {
 	a := &Aggregator{SessionTimeout: 30 * time.Minute}
 	db := newFakeStore()
@@ -373,18 +434,22 @@ func TestApplyWithSessionsReturnsMapping(t *testing.T) {
 		testEvent("800800", "e2", "v1", "/b", at.Add(time.Minute)),
 		testEvent("800800", "e3", "v2", "/a", at),
 	}
-	mapping, err := a.ApplyWithSessions(ctx, db, events)
+	updates, err := a.ApplyWithSessions(ctx, db, events)
 	if err != nil {
 		t.Fatalf("ApplyWithSessions 失败: %v", err)
 	}
-	if len(mapping) != 3 {
-		t.Fatalf("应返回 3 条事件会话映射，实际 %d 条", len(mapping))
+	if len(updates) != 3 {
+		t.Fatalf("应返回 3 条事件会话回填项，实际 %d 条", len(updates))
 	}
-	if mapping["e1"] == "" || mapping["e1"] != mapping["e2"] {
-		t.Errorf("同访客事件应映射到同一会话: %v", mapping)
+	sess := map[string]string{}
+	for _, u := range updates {
+		sess[u.EventID] = u.SessionID
 	}
-	if mapping["e3"] == "" || mapping["e3"] == mapping["e1"] {
-		t.Errorf("不同访客应映射到不同会话: %v", mapping)
+	if sess["e1"] == "" || sess["e1"] != sess["e2"] {
+		t.Errorf("同访客事件应映射到同一会话: %v", sess)
+	}
+	if sess["e3"] == "" || sess["e3"] == sess["e1"] {
+		t.Errorf("不同访客应映射到不同会话: %v", sess)
 	}
 }
 

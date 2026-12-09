@@ -35,7 +35,26 @@ func (h *Handler) appID(w http.ResponseWriter, r *http.Request) (string, context
 	return app.AppID, ctx, cancel
 }
 
-// Overview 处理 GET /api/v1/reports/overview。
+// wantCSV 判断请求是否要求 CSV 导出（format=csv）。
+func wantCSV(r *http.Request) bool { return r.URL.Query().Get("format") == "csv" }
+
+// pageParams 解析 page/page_size 查询参数。
+func pageParams(w http.ResponseWriter, r *http.Request) (int, int, bool) {
+	q := r.URL.Query()
+	page, err := atoiOr(q.Get("page"), 1)
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "page 非法")
+		return 0, 0, false
+	}
+	pageSize, err := atoiOr(q.Get("page_size"), 20)
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "page_size 非法")
+		return 0, 0, false
+	}
+	return page, pageSize, true
+}
+
+// Overview 处理 GET /api/v1/reports/overview；format=csv 时导出 CSV。
 func (h *Handler) Overview(w http.ResponseWriter, r *http.Request) {
 	appID, ctx, cancel := h.appID(w, r)
 	if appID == "" {
@@ -48,10 +67,16 @@ func (h *Handler) Overview(w http.ResponseWriter, r *http.Request) {
 		writeReportError(w, err)
 		return
 	}
+	if wantCSV(r) {
+		writeCSV(w, "overview", res.AppID, res.From, res.To,
+			[]string{"app_id", "from", "to", "pv", "uv", "ip_count", "sessions", "bounces", "bounce_rate"},
+			overviewCSVRows(res))
+		return
+	}
 	httpx.WriteSuccess(w, res)
 }
 
-// Trend 处理 GET /api/v1/reports/trend。
+// Trend 处理 GET /api/v1/reports/trend；format=csv 时导出 CSV。
 func (h *Handler) Trend(w http.ResponseWriter, r *http.Request) {
 	appID, ctx, cancel := h.appID(w, r)
 	if appID == "" {
@@ -64,10 +89,16 @@ func (h *Handler) Trend(w http.ResponseWriter, r *http.Request) {
 		writeReportError(w, err)
 		return
 	}
+	if wantCSV(r) {
+		writeCSV(w, "trend", appID, q.Get("from"), q.Get("to"),
+			[]string{"date", "pv", "uv", "ip_count", "sessions", "bounce_rate"},
+			trendCSVRows(res))
+		return
+	}
 	httpx.WriteSuccess(w, res)
 }
 
-// Pages 处理 GET /api/v1/reports/pages。
+// Pages 处理 GET /api/v1/reports/pages；format=csv 时导出全部页（忽略分页）。
 func (h *Handler) Pages(w http.ResponseWriter, r *http.Request) {
 	appID, ctx, cancel := h.appID(w, r)
 	if appID == "" {
@@ -75,14 +106,19 @@ func (h *Handler) Pages(w http.ResponseWriter, r *http.Request) {
 	}
 	defer cancel()
 	q := r.URL.Query()
-	page, err := atoiOr(q.Get("page"), 1)
-	if err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, "page 非法")
+	page, pageSize, ok := pageParams(w, r)
+	if !ok {
 		return
 	}
-	pageSize, err := atoiOr(q.Get("page_size"), 20)
-	if err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, "page_size 非法")
+	if wantCSV(r) {
+		// CSV 导出绕过分页：page_size 上限内一次取全（服务层仍校验上限）。
+		res, err := h.Service.Pages(ctx, appID, q.Get("from"), q.Get("to"), q.Get("sort"), 1, 100)
+		if err != nil {
+			writeReportError(w, err)
+			return
+		}
+		writeCSV(w, "pages", appID, q.Get("from"), q.Get("to"),
+			[]string{"url", "pv", "uv", "sessions"}, pagesCSVRows(res.Items))
 		return
 	}
 	res, err := h.Service.Pages(ctx, appID, q.Get("from"), q.Get("to"), q.Get("sort"), page, pageSize)
@@ -93,7 +129,7 @@ func (h *Handler) Pages(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteSuccess(w, res)
 }
 
-// Devices 处理 GET /api/v1/reports/devices。
+// Devices 处理 GET /api/v1/reports/devices；format=csv 时导出 CSV。
 func (h *Handler) Devices(w http.ResponseWriter, r *http.Request) {
 	appID, ctx, cancel := h.appID(w, r)
 	if appID == "" {
@@ -102,6 +138,71 @@ func (h *Handler) Devices(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	q := r.URL.Query()
 	res, err := h.Service.Devices(ctx, appID, q.Get("from"), q.Get("to"))
+	if err != nil {
+		writeReportError(w, err)
+		return
+	}
+	if wantCSV(r) {
+		writeCSV(w, "devices", appID, q.Get("from"), q.Get("to"),
+			[]string{"dimension", "value", "pv", "uv"}, devicesCSVRows(res))
+		return
+	}
+	httpx.WriteSuccess(w, res)
+}
+
+// EntryPages 处理 GET /api/v1/reports/entry-pages；format=csv 时导出全部页。
+func (h *Handler) EntryPages(w http.ResponseWriter, r *http.Request) {
+	appID, ctx, cancel := h.appID(w, r)
+	if appID == "" {
+		return
+	}
+	defer cancel()
+	q := r.URL.Query()
+	page, pageSize, ok := pageParams(w, r)
+	if !ok {
+		return
+	}
+	if wantCSV(r) {
+		res, err := h.Service.EntryPages(ctx, appID, q.Get("from"), q.Get("to"), 1, 100)
+		if err != nil {
+			writeReportError(w, err)
+			return
+		}
+		writeCSV(w, "entry-pages", appID, q.Get("from"), q.Get("to"),
+			[]string{"url", "sessions", "bounces", "bounce_rate", "share"}, entryCSVRows(res.Items))
+		return
+	}
+	res, err := h.Service.EntryPages(ctx, appID, q.Get("from"), q.Get("to"), page, pageSize)
+	if err != nil {
+		writeReportError(w, err)
+		return
+	}
+	httpx.WriteSuccess(w, res)
+}
+
+// ExitPages 处理 GET /api/v1/reports/exit-pages；format=csv 时导出全部页。
+func (h *Handler) ExitPages(w http.ResponseWriter, r *http.Request) {
+	appID, ctx, cancel := h.appID(w, r)
+	if appID == "" {
+		return
+	}
+	defer cancel()
+	q := r.URL.Query()
+	page, pageSize, ok := pageParams(w, r)
+	if !ok {
+		return
+	}
+	if wantCSV(r) {
+		res, err := h.Service.ExitPages(ctx, appID, q.Get("from"), q.Get("to"), 1, 100)
+		if err != nil {
+			writeReportError(w, err)
+			return
+		}
+		writeCSV(w, "exit-pages", appID, q.Get("from"), q.Get("to"),
+			[]string{"url", "sessions", "share"}, exitCSVRows(res.Items))
+		return
+	}
+	res, err := h.Service.ExitPages(ctx, appID, q.Get("from"), q.Get("to"), page, pageSize)
 	if err != nil {
 		writeReportError(w, err)
 		return

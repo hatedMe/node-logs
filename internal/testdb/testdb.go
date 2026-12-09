@@ -88,7 +88,7 @@ func replaceDBName(t *testing.T, dsn, dbName string) string {
 func Truncate(ctx context.Context, pool *pgxpool.Pool) error {
 	_, err := pool.Exec(ctx, `TRUNCATE apps, users, raw_events, daily_visitors, daily_ips,
 		daily_stats, daily_page_stats, daily_page_visitors, daily_page_sessions,
-		daily_device_stats, sessions RESTART IDENTITY CASCADE`)
+		daily_device_stats, daily_device_visitors, sessions RESTART IDENTITY CASCADE`)
 	return err
 }
 

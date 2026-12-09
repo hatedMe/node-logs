@@ -75,7 +75,7 @@ func TestWorkerMux(t *testing.T) {
 	reg.QueueLen = func(context.Context) (int64, error) { return 5, nil }
 	reg.PendingCount = func(context.Context) (int64, error) { return 2, nil }
 	h := &health.Handler{PG: opsFakePinger{}, Redis: opsFakePinger{}, Timeout: time.Second}
-	mux := newWorkerMux(reg, h)
+	mux := newWorkerMux(reg, h, "")
 
 	for path, want := range map[string]int{"/metrics": 200, "/healthz": 200, "/readyz": 200} {
 		rec := httptest.NewRecorder()

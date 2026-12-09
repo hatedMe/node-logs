@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -219,5 +220,59 @@ func TestIPHashStableAndSalted(t *testing.T) {
 	}
 	if len(a) != 64 {
 		t.Errorf("哈希应为 64 位十六进制，实际为 %q", a)
+	}
+}
+
+func TestIPHashNormalizesIPForms(t *testing.T) {
+	short := HashIP("2001:db8::1", "salt-a")
+	long := HashIP("2001:0db8:0000:0000:0000:0000:0000:0001", "salt-a")
+	if short != long {
+		t.Error("IPv6 简写与全写应得到同一哈希")
+	}
+	mapped := HashIP("::ffff:1.2.3.4", "salt-a")
+	v4 := HashIP("1.2.3.4", "salt-a")
+	if mapped != v4 {
+		t.Error("IPv4 映射地址应与 IPv4 得到同一哈希")
+	}
+}
+
+func TestNormalizeRejectsTooOldEventTime(t *testing.T) {
+	n := testNormalizer()
+	n.MaxEventAge = 24 * time.Hour
+	old := strconv.FormatInt(n.Now().Add(-48*time.Hour).UnixMilli(), 10)
+	req := httptest.NewRequest(http.MethodGet,
+		"/pingd/front/web?pvid=800800&uvmark=u1&url=/a&event_id=evt-1&d="+old, nil)
+	if _, err := n.Normalize(req); err == nil {
+		t.Fatal("超过 MAX_EVENT_AGE 的事件时间应被拒绝，实际为 nil")
+	}
+
+	// 未配置下限时保持旧行为：不限制历史事件时间。
+	n.MaxEventAge = 0
+	if _, err := n.Normalize(req); err != nil {
+		t.Fatalf("未配置 MaxEventAge 时不应限制历史时间，实际错误: %v", err)
+	}
+}
+
+func TestExtraParamsKeepsSigTs(t *testing.T) {
+	params := url.Values{}
+	// 塞满 40 个扩展参数，把 32 个名额用尽，sig/ts 仍必须保留。
+	for i := 0; i < 40; i++ {
+		params.Set("k"+strconv.Itoa(i), "v")
+	}
+	params.Set("sig", "abc123")
+	params.Set("ts", "1794477600")
+
+	extra := extraParams(params)
+	if extra["sig"] != "abc123" || extra["ts"] != "1794477600" {
+		t.Fatalf("sig/ts 应优先进入 Extra，实际为 %v", extra)
+	}
+	if len(extra) > 32 {
+		t.Errorf("Extra 总量不应超过 32 项，实际 %d 项", len(extra))
+	}
+}
+
+func TestJSONScalarNested(t *testing.T) {
+	if got := jsonScalar(map[string]any{"a": 1}); got != `{"a":1}` {
+		t.Errorf("嵌套对象应序列化为 JSON，实际为 %q", got)
 	}
 }

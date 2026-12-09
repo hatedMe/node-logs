@@ -43,9 +43,9 @@ type redisPinger struct{ c streamProber }
 func (p redisPinger) Ping(ctx context.Context) error { return p.c.Ping(ctx).Err() }
 
 // newWorkerMux 组装 worker 运维端点：/metrics、/healthz、/readyz。
-func newWorkerMux(reg *metrics.Registry, h *health.Handler) *http.ServeMux {
+func newWorkerMux(reg *metrics.Registry, h *health.Handler, metricsToken string) *http.ServeMux {
 	mux := http.NewServeMux()
-	mux.Handle("/metrics", reg.Handler())
+	mux.Handle("/metrics", metrics.Protect(metricsToken, reg.Handler()))
 	mux.HandleFunc("/healthz", h.Live)
 	mux.HandleFunc("/readyz", h.Ready)
 	return mux

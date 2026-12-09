@@ -3,11 +3,15 @@ package metrics
 
 import (
 	"context"
+	"crypto/subtle"
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/hatedMe/node-logs/internal/httpx"
 )
 
 // consumeDelayBuckets 是消费延迟直方图的桶边界（秒），另有隐式 +Inf 桶。
@@ -16,6 +20,7 @@ var consumeDelayBuckets = []float64{0.1, 0.5, 1, 5, 15, 60, 300}
 // Registry 持有采集与消费计数器，以及队列/连接池的即时探测函数。
 type Registry struct {
 	collect2xx atomic.Int64
+	collect3xx atomic.Int64
 	collect4xx atomic.Int64
 	collect5xx atomic.Int64
 
@@ -47,6 +52,8 @@ func (r *Registry) ObserveCollect(status int) {
 	switch {
 	case status >= 200 && status < 300:
 		r.collect2xx.Add(1)
+	case status >= 300 && status < 400:
+		r.collect3xx.Add(1)
 	case status >= 400 && status < 500:
 		r.collect4xx.Add(1)
 	case status >= 500:
@@ -95,11 +102,32 @@ func (r *Registry) probeTimeout() time.Duration {
 	return r.ProbeTimeout
 }
 
+// Protect 配置了 token 时要求 Authorization: Bearer <token> 才能访问指标；
+// token 为空表示不保护。
+func Protect(token string, next http.Handler) http.Handler {
+	if token == "" {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authz := strings.TrimSpace(r.Header.Get("Authorization"))
+		const prefix = "bearer "
+		if len(authz) >= len(prefix) && strings.EqualFold(authz[:len(prefix)], prefix) {
+			authz = strings.TrimSpace(authz[len(prefix):])
+		}
+		if subtle.ConstantTimeCompare([]byte(authz), []byte(token)) != 1 {
+			httpx.WriteError(w, http.StatusUnauthorized, "metrics 需要访问令牌")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // Handler 返回 /metrics 抓取处理器。
 func (r *Registry) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 		fmt.Fprintf(w, "collect_requests_total{status=\"2xx\"} %d\n", r.collect2xx.Load())
+		fmt.Fprintf(w, "collect_requests_total{status=\"3xx\"} %d\n", r.collect3xx.Load())
 		fmt.Fprintf(w, "collect_requests_total{status=\"4xx\"} %d\n", r.collect4xx.Load())
 		fmt.Fprintf(w, "collect_requests_total{status=\"5xx\"} %d\n", r.collect5xx.Load())
 		fmt.Fprintf(w, "worker_consume_total{result=\"ok\"} %d\n", r.consumeOK.Load())

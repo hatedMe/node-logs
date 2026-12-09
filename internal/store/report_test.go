@@ -27,10 +27,10 @@ func TestReportQueries(t *testing.T) {
 		t.Fatalf("种子数据失败: %v", err)
 	}
 	devices := []DeviceDelta{
-		{Dimension: "browser", Value: "Chrome", PV: 8},
-		{Dimension: "browser", Value: "Firefox", PV: 2},
-		{Dimension: "system", Value: "Windows", PV: 9},
-		{Dimension: "device", Value: "desktop", PV: 10},
+		{Dimension: "browser", Value: "Chrome", PV: 8, UV: 4},
+		{Dimension: "browser", Value: "Firefox", PV: 2, UV: 1},
+		{Dimension: "system", Value: "Windows", PV: 9, UV: 5},
+		{Dimension: "device", Value: "desktop", PV: 10, UV: 5},
 	}
 	if err := s.UpsertDeviceStats(ctx, "800800", day1, devices); err != nil {
 		t.Fatalf("种子数据失败: %v", err)
@@ -88,5 +88,75 @@ func TestReportQueries(t *testing.T) {
 	}
 	if len(devRows) != 4 {
 		t.Fatalf("设备行数应为 4，实际 %+v", devRows)
+	}
+	for _, row := range devRows {
+		if row.Dimension == "browser" && row.Value == "Chrome" && (row.PV != 8 || row.UV != 4) {
+			t.Errorf("Chrome 设备行应含 PV=8 UV=4，实际 %+v", row)
+		}
+	}
+}
+
+func TestEntryExitPages(t *testing.T) {
+	s := testStore(t)
+	ensureApp(t, s, "800800")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	day1 := time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC)
+
+	// 3 个会话：2 个从 /home 进入，1 个从 /ad 进入。
+	sessions := []Session{
+		// 双事件会话：入 /home 出 /buy，跳出数为 0。
+		{SessionID: "s1", AppID: "800800", VisitorID: "v1", StartedAt: day1.Add(9 * time.Hour),
+			EndedAt: day1.Add(10 * time.Hour), EventCount: 2, EntryURL: "/home", ExitURL: "/buy"},
+		// 单事件会话：入出均 /home，计 1 跳出。
+		{SessionID: "s2", AppID: "800800", VisitorID: "v2", StartedAt: day1.Add(11 * time.Hour),
+			EndedAt: day1.Add(11 * time.Hour), EventCount: 1, EntryURL: "/home", ExitURL: "/home"},
+		// 单事件会话：入出均 /ad。
+		{SessionID: "s3", AppID: "800800", VisitorID: "v3", StartedAt: day1.Add(12 * time.Hour),
+			EndedAt: day1.Add(12 * time.Hour), EventCount: 1, EntryURL: "/ad", ExitURL: "/ad"},
+	}
+	for _, sess := range sessions {
+		if err := s.InsertSession(ctx, sess); err != nil {
+			t.Fatalf("准备会话失败: %v", err)
+		}
+	}
+
+	entry, total, err := s.GetEntryPages(ctx, "800800", day1, day1, 10, 0)
+	if err != nil {
+		t.Fatalf("GetEntryPages 失败: %v", err)
+	}
+	if total != 2 || len(entry) != 2 {
+		t.Fatalf("入口页应为 2 个，total=%d rows=%+v", total, entry)
+	}
+	if entry[0].URL != "/home" || entry[0].Sessions != 2 || entry[0].Bounces != 1 || entry[0].TotalSessions != 3 {
+		t.Errorf("入口页 /home 汇总错误: %+v", entry[0])
+	}
+
+	exit, total, err := s.GetExitPages(ctx, "800800", day1, day1, 10, 0)
+	if err != nil {
+		t.Fatalf("GetExitPages 失败: %v", err)
+	}
+	if total != 3 || len(exit) != 3 {
+		t.Fatalf("退出页应为 3 个（/home /buy /ad），total=%d rows=%+v", total, exit)
+	}
+	// /home 仅 s2 以其退出（s1 退出页为 /buy）；并列 sessions=1 时按 URL 升序。
+	if exit[0].URL != "/ad" || exit[0].Sessions != 1 {
+		t.Errorf("并列时按 URL 升序，首行应为 /ad: %+v", exit[0])
+	}
+	byURL := map[string]PageSessionRow{}
+	for _, r := range exit {
+		byURL[r.URL] = r
+	}
+	if r := byURL["/home"]; r.Sessions != 1 || r.TotalSessions != 3 {
+		t.Errorf("退出页 /home 应为 1 会话（s1 退出页为 /buy）: %+v", r)
+	}
+	if r := byURL["/buy"]; r.Sessions != 1 {
+		t.Errorf("退出页 /buy 应为 1 会话: %+v", r)
+	}
+
+	// 分页：每页 2 条时首页应包含 /home 与次高项。
+	paged, total, err := s.GetEntryPages(ctx, "800800", day1, day1, 2, 0)
+	if err != nil || total != 2 || len(paged) != 2 {
+		t.Errorf("入口页分页错误: total=%d rows=%+v err=%v", total, paged, err)
 	}
 }

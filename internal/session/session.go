@@ -94,7 +94,10 @@ func (t *Tracker) extend(ctx context.Context, db Store, o *openSession, eventTim
 	if err != nil {
 		return Assignment{}, err
 	}
-	o.endedAt = eventTime
+	// 乱序补发的旧事件不回退会话窗口（存储层同样用 GREATEST 保护持久化值）。
+	if eventTime.After(o.endedAt) {
+		o.endedAt = eventTime
+	}
 	a := Assignment{SessionID: o.sessionID, BounceDate: o.startedAt}
 	// 会话从单事件变为多事件时，扣减创建时计的跳出。
 	if newCount == 2 {

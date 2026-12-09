@@ -88,7 +88,7 @@ const insertRawEventSQL = `INSERT INTO raw_events
 	 event_time, received_at, ua, ip_hash, browser_name, browser_version,
 	 system, system_version, device_type, extra)
 	VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21::jsonb)
-	ON CONFLICT (event_id) DO NOTHING
+	ON CONFLICT (app_id, event_id) DO NOTHING
 	RETURNING event_id`
 
 func rawEventArgs(e RawEvent) ([]any, error) {
@@ -108,7 +108,7 @@ func rawEventArgs(e RawEvent) ([]any, error) {
 	}, nil
 }
 
-func insertRawEventsReturning(ctx context.Context, db DBTX, events []RawEvent) ([]string, error) {
+func insertRawEventsReturning(ctx context.Context, db DBTX, events []RawEvent) ([]EventKey, error) {
 	if len(events) == 0 {
 		return nil, nil
 	}
@@ -123,8 +123,8 @@ func insertRawEventsReturning(ctx context.Context, db DBTX, events []RawEvent) (
 	br := db.SendBatch(ctx, b)
 	defer br.Close()
 
-	var inserted []string
-	for range events {
+	var inserted []EventKey
+	for _, e := range events {
 		var id string
 		rows, err := br.Query()
 		if err != nil {
@@ -135,7 +135,7 @@ func insertRawEventsReturning(ctx context.Context, db DBTX, events []RawEvent) (
 				rows.Close()
 				return nil, err
 			}
-			inserted = append(inserted, id)
+			inserted = append(inserted, EventKey{AppID: e.AppID, EventID: id})
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
@@ -145,14 +145,14 @@ func insertRawEventsReturning(ctx context.Context, db DBTX, events []RawEvent) (
 	return inserted, nil
 }
 
-// InsertRawEvents 批量写入原始事件；重复 event_id 静默跳过。
+// InsertRawEvents 批量写入原始事件；重复 (app_id, event_id) 静默跳过。
 func (s *Store) InsertRawEvents(ctx context.Context, events []RawEvent) error {
 	_, err := insertRawEventsReturning(ctx, s.pool, events)
 	return err
 }
 
-// InsertRawEventsReturning 批量写入并返回实际插入的 event_id。
-func (s *Store) InsertRawEventsReturning(ctx context.Context, events []RawEvent) ([]string, error) {
+// InsertRawEventsReturning 批量写入并返回实际插入的事件键。
+func (s *Store) InsertRawEventsReturning(ctx context.Context, events []RawEvent) ([]EventKey, error) {
 	return insertRawEventsReturning(ctx, s.pool, events)
 }
 
@@ -170,43 +170,77 @@ func (s *Store) PurgeRawEvents(ctx context.Context, retentionDays int) (int64, e
 	return tag.RowsAffected(), nil
 }
 
-// InsertRawEvents 批量写入原始事件；重复 event_id 静默跳过。
+// PurgeAggregate 删除早于保留天数的会话与日去重明细（daily_visitors、daily_ips、
+// daily_page_visitors、daily_page_sessions），返回删除行数之和。
+// 这些表只服务于跨批次去重与会话追溯，超窗后可安全删除；
+// 代价是极晚补发的历史事件会重新计入 UV/IP（调用方按部署策略权衡启用）。
+// retentionDays 为负时拒绝执行（调用方用 <=0 表示禁用清理）。
+func (s *Store) PurgeAggregate(ctx context.Context, retentionDays int) (int64, error) {
+	if retentionDays < 0 {
+		return 0, errors.New("store: 保留天数不能为负")
+	}
+	since := time.Now().UTC().AddDate(0, 0, -retentionDays)
+	tag, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE started_at < $1`, since)
+	if err != nil {
+		return 0, err
+	}
+	total := tag.RowsAffected()
+	cutoff := statDate(since)
+	for _, stmt := range []string{
+		`DELETE FROM daily_visitors WHERE stat_date < $1`,
+		`DELETE FROM daily_ips WHERE stat_date < $1`,
+		`DELETE FROM daily_page_visitors WHERE stat_date < $1`,
+		`DELETE FROM daily_page_sessions WHERE stat_date < $1`,
+		`DELETE FROM daily_device_visitors WHERE stat_date < $1`,
+	} {
+		if tag, err = s.pool.Exec(ctx, stmt, cutoff); err != nil {
+			return total, err
+		}
+		total += tag.RowsAffected()
+	}
+	return total, nil
+}
+
+// InsertRawEvents 批量写入原始事件；重复 (app_id, event_id) 静默跳过。
 func (t *Tx) InsertRawEvents(ctx context.Context, events []RawEvent) error {
 	_, err := insertRawEventsReturning(ctx, t.tx, events)
 	return err
 }
 
-// InsertRawEventsReturning 批量写入并返回实际插入的 event_id。
-func (t *Tx) InsertRawEventsReturning(ctx context.Context, events []RawEvent) ([]string, error) {
+// InsertRawEventsReturning 批量写入并返回实际插入的事件键。
+func (t *Tx) InsertRawEventsReturning(ctx context.Context, events []RawEvent) ([]EventKey, error) {
 	return insertRawEventsReturning(ctx, t.tx, events)
 }
 
+// event_id 只在应用内唯一，回填必须带上 app_id 定位行。
 const updateRawSessionIDsSQL = `UPDATE raw_events AS r SET session_id = v.sid
-	FROM (SELECT unnest($1::text[]) AS eid, unnest($2::text[]) AS sid) AS v
-	WHERE r.event_id = v.eid`
+	FROM (SELECT unnest($1::text[]) AS aid, unnest($2::text[]) AS eid, unnest($3::text[]) AS sid) AS v
+	WHERE r.app_id = v.aid AND r.event_id = v.eid`
 
-func updateRawSessionIDs(ctx context.Context, db DBTX, pairs map[string]string) error {
-	if len(pairs) == 0 {
+func updateRawSessionIDs(ctx context.Context, db DBTX, updates []SessionUpdate) error {
+	if len(updates) == 0 {
 		return nil
 	}
-	ids := make([]string, 0, len(pairs))
-	sids := make([]string, 0, len(pairs))
-	for id, sid := range pairs {
-		ids = append(ids, id)
-		sids = append(sids, sid)
+	aids := make([]string, 0, len(updates))
+	ids := make([]string, 0, len(updates))
+	sids := make([]string, 0, len(updates))
+	for _, u := range updates {
+		aids = append(aids, u.AppID)
+		ids = append(ids, u.EventID)
+		sids = append(sids, u.SessionID)
 	}
-	_, err := db.Exec(ctx, updateRawSessionIDsSQL, ids, sids)
+	_, err := db.Exec(ctx, updateRawSessionIDsSQL, aids, ids, sids)
 	return err
 }
 
 // UpdateRawSessionIDs 批量回填原始事件的服务端会话 ID。
-func (s *Store) UpdateRawSessionIDs(ctx context.Context, pairs map[string]string) error {
-	return updateRawSessionIDs(ctx, s.pool, pairs)
+func (s *Store) UpdateRawSessionIDs(ctx context.Context, updates []SessionUpdate) error {
+	return updateRawSessionIDs(ctx, s.pool, updates)
 }
 
 // UpdateRawSessionIDs 批量回填原始事件的服务端会话 ID。
-func (t *Tx) UpdateRawSessionIDs(ctx context.Context, pairs map[string]string) error {
-	return updateRawSessionIDs(ctx, t.tx, pairs)
+func (t *Tx) UpdateRawSessionIDs(ctx context.Context, updates []SessionUpdate) error {
+	return updateRawSessionIDs(ctx, t.tx, updates)
 }
 
 func insertIfNew(ctx context.Context, db DBTX, sql string, args ...any) (bool, error) {
@@ -286,6 +320,24 @@ func (t *Tx) InsertPageSessionIfNew(ctx context.Context, key PageSessionKey) (bo
 		key.AppID, statDate(key.Date), key.URL, key.SessionID)
 }
 
+// InsertDeviceVisitorIfNew 插入设备维度 UV 去重键；返回是否为当日该维度取值的新访客。
+func (s *Store) InsertDeviceVisitorIfNew(ctx context.Context, key DeviceVisitorKey) (bool, error) {
+	return insertIfNew(ctx, s.pool,
+		`INSERT INTO daily_device_visitors (app_id, stat_date, dimension, value, visitor_id)
+		 VALUES ($1,$2,$3,$4,$5)
+		 ON CONFLICT DO NOTHING RETURNING 1`,
+		key.AppID, statDate(key.Date), key.Dimension, key.Value, key.VisitorID)
+}
+
+// InsertDeviceVisitorIfNew 插入设备维度 UV 去重键；返回是否为当日该维度取值的新访客。
+func (t *Tx) InsertDeviceVisitorIfNew(ctx context.Context, key DeviceVisitorKey) (bool, error) {
+	return insertIfNew(ctx, t.tx,
+		`INSERT INTO daily_device_visitors (app_id, stat_date, dimension, value, visitor_id)
+		 VALUES ($1,$2,$3,$4,$5)
+		 ON CONFLICT DO NOTHING RETURNING 1`,
+		key.AppID, statDate(key.Date), key.Dimension, key.Value, key.VisitorID)
+}
+
 const upsertDailyStatsSQL = `INSERT INTO daily_stats (app_id, stat_date, pv, uv, ip_count, sessions, bounces)
 	VALUES ($1,$2,$3,$4,$5,$6,$7)
 	ON CONFLICT (app_id, stat_date) DO UPDATE SET
@@ -313,20 +365,29 @@ func (t *Tx) UpsertDailyStats(ctx context.Context, delta StatsDelta) error {
 }
 
 const upsertPageStatsSQL = `INSERT INTO daily_page_stats (app_id, stat_date, url, pv, uv, sessions)
-	VALUES ($1,$2,$3,$4,$5,$6)
+	SELECT $1, $2, u.url, u.pv, u.uv, u.sessions
+	FROM unnest($3::text[], $4::bigint[], $5::bigint[], $6::bigint[]) AS u(url, pv, uv, sessions)
 	ON CONFLICT (app_id, stat_date, url) DO UPDATE SET
 		pv = daily_page_stats.pv + EXCLUDED.pv,
 		uv = daily_page_stats.uv + EXCLUDED.uv,
 		sessions = daily_page_stats.sessions + EXCLUDED.sessions`
 
 func upsertPageStats(ctx context.Context, db DBTX, appID string, date time.Time, pages []PageDelta) error {
-	for _, p := range pages {
-		if _, err := db.Exec(ctx, upsertPageStatsSQL,
-			appID, statDate(date), p.URL, p.PV, p.UV, p.Sessions); err != nil {
-			return err
-		}
+	if len(pages) == 0 {
+		return nil
 	}
-	return nil
+	urls := make([]string, 0, len(pages))
+	pvs := make([]int64, 0, len(pages))
+	uvs := make([]int64, 0, len(pages))
+	sessions := make([]int64, 0, len(pages))
+	for _, p := range pages {
+		urls = append(urls, p.URL)
+		pvs = append(pvs, p.PV)
+		uvs = append(uvs, p.UV)
+		sessions = append(sessions, p.Sessions)
+	}
+	_, err := db.Exec(ctx, upsertPageStatsSQL, appID, statDate(date), urls, pvs, uvs, sessions)
+	return err
 }
 
 // UpsertPageStats 按增量更新页面汇总。
@@ -339,19 +400,29 @@ func (t *Tx) UpsertPageStats(ctx context.Context, appID string, date time.Time, 
 	return upsertPageStats(ctx, t.tx, appID, date, pages)
 }
 
-const upsertDeviceStatsSQL = `INSERT INTO daily_device_stats (app_id, stat_date, dimension, value, pv)
-	VALUES ($1,$2,$3,$4,$5)
+const upsertDeviceStatsSQL = `INSERT INTO daily_device_stats (app_id, stat_date, dimension, value, pv, uv)
+	SELECT $1, $2, d.dimension, d.value, d.pv, d.uv
+	FROM unnest($3::text[], $4::text[], $5::bigint[], $6::bigint[]) AS d(dimension, value, pv, uv)
 	ON CONFLICT (app_id, stat_date, dimension, value) DO UPDATE SET
-		pv = daily_device_stats.pv + EXCLUDED.pv`
+		pv = daily_device_stats.pv + EXCLUDED.pv,
+		uv = daily_device_stats.uv + EXCLUDED.uv`
 
 func upsertDeviceStats(ctx context.Context, db DBTX, appID string, date time.Time, devices []DeviceDelta) error {
-	for _, d := range devices {
-		if _, err := db.Exec(ctx, upsertDeviceStatsSQL,
-			appID, statDate(date), d.Dimension, d.Value, d.PV); err != nil {
-			return err
-		}
+	if len(devices) == 0 {
+		return nil
 	}
-	return nil
+	dims := make([]string, 0, len(devices))
+	values := make([]string, 0, len(devices))
+	pvs := make([]int64, 0, len(devices))
+	uvs := make([]int64, 0, len(devices))
+	for _, d := range devices {
+		dims = append(dims, d.Dimension)
+		values = append(values, d.Value)
+		pvs = append(pvs, d.PV)
+		uvs = append(uvs, d.UV)
+	}
+	_, err := db.Exec(ctx, upsertDeviceStatsSQL, appID, statDate(date), dims, values, pvs, uvs)
+	return err
 }
 
 // UpsertDeviceStats 按增量更新设备维度汇总。
@@ -436,8 +507,12 @@ func (t *Tx) InsertSession(ctx context.Context, sess Session) error {
 	return insertSession(ctx, t.tx, sess)
 }
 
+// extendSession 延长会话。乱序补发的旧事件只增加事件数，
+// 不允许把 ended_at 拉回过去、也不覆盖更晚的 exit_url（否则会话窗口倒退导致误拆会话）。
 const extendSessionSQL = `UPDATE sessions
-	SET ended_at = $2, exit_url = $3, event_count = event_count + 1
+	SET ended_at = GREATEST(ended_at, $2),
+		exit_url = CASE WHEN $2 >= ended_at THEN $3 ELSE exit_url END,
+		event_count = event_count + 1
 	WHERE session_id = $1
 	RETURNING event_count`
 

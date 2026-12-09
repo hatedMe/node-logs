@@ -14,6 +14,8 @@ type Querier interface {
 	GetTrend(ctx context.Context, appID string, from, to time.Time) ([]store.TrendRow, error)
 	GetPages(ctx context.Context, appID string, from, to time.Time, sort string, limit, offset int) ([]store.PageRow, int, error)
 	GetDevices(ctx context.Context, appID string, from, to time.Time) ([]store.DeviceRow, error)
+	GetEntryPages(ctx context.Context, appID string, from, to time.Time, limit, offset int) ([]store.PageSessionRow, int, error)
+	GetExitPages(ctx context.Context, appID string, from, to time.Time, limit, offset int) ([]store.PageSessionRow, int, error)
 }
 
 // Error 是携带 HTTP 状态码的报表错误。
@@ -73,6 +75,7 @@ type PageResult struct {
 type DeviceItem struct {
 	Value string `json:"value"`
 	PV    int64  `json:"pv"`
+	UV    int64  `json:"uv"`
 }
 
 // DeviceResult 是设备统计。
@@ -80,6 +83,44 @@ type DeviceResult struct {
 	Browser []DeviceItem `json:"browser"`
 	System  []DeviceItem `json:"system"`
 	Device  []DeviceItem `json:"device"`
+}
+
+// EntryItem 是入口页排行项。
+type EntryItem struct {
+	URL        string   `json:"url"`
+	Sessions   int64    `json:"sessions"`
+	Bounces    int64    `json:"bounces"`
+	BounceRate *float64 `json:"bounce_rate"`
+	Share      *float64 `json:"share"`
+}
+
+// ExitItem 是退出页排行项。
+type ExitItem struct {
+	URL      string   `json:"url"`
+	Sessions int64    `json:"sessions"`
+	Share    *float64 `json:"share"`
+}
+
+// EntryResult 是分页入口页排行。
+type EntryResult struct {
+	AppID    string      `json:"app_id"`
+	From     string      `json:"from"`
+	To       string      `json:"to"`
+	Total    int         `json:"total"`
+	Page     int         `json:"page"`
+	PageSize int         `json:"page_size"`
+	Items    []EntryItem `json:"items"`
+}
+
+// ExitResult 是分页退出页排行。
+type ExitResult struct {
+	AppID    string     `json:"app_id"`
+	From     string     `json:"from"`
+	To       string     `json:"to"`
+	Total    int        `json:"total"`
+	Page     int        `json:"page"`
+	PageSize int        `json:"page_size"`
+	Items    []ExitItem `json:"items"`
 }
 
 func (s *Service) maxRange() int {
@@ -113,6 +154,23 @@ func bounceRate(bounces, sessions int64) *float64 {
 	}
 	r := float64(bounces) / float64(sessions)
 	return &r
+}
+
+// share 返回占比（part/total）；total 为 0 时返回 nil。
+func share(part, total int64) *float64 {
+	if total <= 0 {
+		return nil
+	}
+	r := float64(part) / float64(total)
+	return &r
+}
+
+// checkPaging 校验分页参数。
+func checkPaging(page, pageSize int) error {
+	if page < 1 || pageSize < 1 || pageSize > 100 {
+		return &Error{Code: 400, Msg: "分页参数非法（page>=1，1<=page_size<=100）"}
+	}
+	return nil
 }
 
 // Overview 查询总览指标。
@@ -166,8 +224,8 @@ func (s *Service) Pages(ctx context.Context, appID, fromStr, toStr, sort string,
 	if sort != "pv" && sort != "uv" && sort != "sessions" {
 		return nil, &Error{Code: 400, Msg: "sort 仅支持 pv、uv、sessions"}
 	}
-	if page < 1 || pageSize < 1 || pageSize > 100 {
-		return nil, &Error{Code: 400, Msg: "分页参数非法（page>=1，1<=page_size<=100）"}
+	if err := checkPaging(page, pageSize); err != nil {
+		return nil, err
 	}
 	rows, total, err := s.DB.GetPages(ctx, appID, from, to, sort, pageSize, (page-1)*pageSize)
 	if err != nil {
@@ -192,7 +250,7 @@ func (s *Service) Devices(ctx context.Context, appID, fromStr, toStr string) (*D
 	}
 	res := &DeviceResult{Browser: []DeviceItem{}, System: []DeviceItem{}, Device: []DeviceItem{}}
 	for _, r := range rows {
-		item := DeviceItem{Value: r.Value, PV: r.PV}
+		item := DeviceItem{Value: r.Value, PV: r.PV, UV: r.UV}
 		switch r.Dimension {
 		case "browser":
 			res.Browser = append(res.Browser, item)
@@ -203,4 +261,60 @@ func (s *Service) Devices(ctx context.Context, appID, fromStr, toStr string) (*D
 		}
 	}
 	return res, nil
+}
+
+// EntryPages 查询入口页排行（会话按开始时刻归属统计窗口，含跳出率与占比）。
+func (s *Service) EntryPages(ctx context.Context, appID, fromStr, toStr string, page, pageSize int) (*EntryResult, error) {
+	from, to, err := s.parseRange(fromStr, toStr)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkPaging(page, pageSize); err != nil {
+		return nil, err
+	}
+	rows, total, err := s.DB.GetEntryPages(ctx, appID, from, to, pageSize, (page-1)*pageSize)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]EntryItem, 0, len(rows))
+	for _, r := range rows {
+		items = append(items, EntryItem{
+			URL:        r.URL,
+			Sessions:   r.Sessions,
+			Bounces:    r.Bounces,
+			BounceRate: bounceRate(r.Bounces, r.Sessions),
+			Share:      share(r.Sessions, r.TotalSessions),
+		})
+	}
+	return &EntryResult{
+		AppID: appID, From: fromStr, To: toStr,
+		Total: total, Page: page, PageSize: pageSize, Items: items,
+	}, nil
+}
+
+// ExitPages 查询退出页排行（会话按开始时刻归属统计窗口，含占比）。
+func (s *Service) ExitPages(ctx context.Context, appID, fromStr, toStr string, page, pageSize int) (*ExitResult, error) {
+	from, to, err := s.parseRange(fromStr, toStr)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkPaging(page, pageSize); err != nil {
+		return nil, err
+	}
+	rows, total, err := s.DB.GetExitPages(ctx, appID, from, to, pageSize, (page-1)*pageSize)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]ExitItem, 0, len(rows))
+	for _, r := range rows {
+		items = append(items, ExitItem{
+			URL:      r.URL,
+			Sessions: r.Sessions,
+			Share:    share(r.Sessions, r.TotalSessions),
+		})
+	}
+	return &ExitResult{
+		AppID: appID, From: fromStr, To: toStr,
+		Total: total, Page: page, PageSize: pageSize, Items: items,
+	}, nil
 }

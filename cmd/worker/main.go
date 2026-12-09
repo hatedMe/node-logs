@@ -36,7 +36,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	logger, err := logging.New(os.Getenv("LOG_LEVEL"))
+	logger, err := logging.New(cfg.LogLevel)
 	if err != nil {
 		return err
 	}
@@ -105,8 +105,10 @@ func run() error {
 			return fmt.Errorf("worker: 监听运维端口 %s 失败: %w", cfg.MetricsAddr, err)
 		}
 		opsSrv = &http.Server{
-			Handler:           newWorkerMux(reg, &health.Handler{PG: db, Redis: redisPinger{redisClient}}),
+			Handler:           newWorkerMux(reg, &health.Handler{PG: db, Redis: redisPinger{redisClient}}, cfg.MetricsToken),
 			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       10 * time.Second,
+			WriteTimeout:      30 * time.Second,
 		}
 		go func() {
 			if err := opsSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -124,8 +126,12 @@ func run() error {
 		"batch_size", cfg.BatchSize,
 		"retention_days", cfg.RetentionDays,
 	)
-	// 留存清理与消费循环同生命周期；RETENTION_DAYS<=0 时 janitor 自行禁用。
-	janitor := &worker.RetentionJanitor{Store: db, RetentionDays: cfg.RetentionDays}
+	// 留存清理与消费循环同生命周期；各保留天数 <=0 时对应清理自行禁用。
+	janitor := &worker.RetentionJanitor{
+		Store:                  db,
+		RetentionDays:          cfg.RetentionDays,
+		AggregateRetentionDays: cfg.AggregateRetentionDays,
+	}
 	go janitor.Run(sigCtx)
 	runErr := consumer.Run(sigCtx)
 	if opsSrv != nil {

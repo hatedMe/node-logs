@@ -15,6 +15,10 @@ type stubQuerier struct {
 	pages    []store.PageRow
 	total    int
 	devices  []store.DeviceRow
+	entry    []store.PageSessionRow
+	entryTot int
+	exit     []store.PageSessionRow
+	exitTot  int
 	err      error
 }
 
@@ -29,6 +33,12 @@ func (s *stubQuerier) GetPages(_ context.Context, _ string, _, _ time.Time, _ st
 }
 func (s *stubQuerier) GetDevices(_ context.Context, _ string, _, _ time.Time) ([]store.DeviceRow, error) {
 	return s.devices, s.err
+}
+func (s *stubQuerier) GetEntryPages(_ context.Context, _ string, _, _ time.Time, _, _ int) ([]store.PageSessionRow, int, error) {
+	return s.entry, s.entryTot, s.err
+}
+func (s *stubQuerier) GetExitPages(_ context.Context, _ string, _, _ time.Time, _, _ int) ([]store.PageSessionRow, int, error) {
+	return s.exit, s.exitTot, s.err
 }
 
 func testService(q *stubQuerier) *Service {
@@ -146,15 +156,15 @@ func TestPagesValidation(t *testing.T) {
 
 func TestDevicesGrouping(t *testing.T) {
 	svc := testService(&stubQuerier{devices: []store.DeviceRow{
-		{Dimension: "browser", Value: "Chrome", PV: 8},
-		{Dimension: "system", Value: "Windows", PV: 8},
-		{Dimension: "device", Value: "desktop", PV: 8},
+		{Dimension: "browser", Value: "Chrome", PV: 8, UV: 4},
+		{Dimension: "system", Value: "Windows", PV: 8, UV: 4},
+		{Dimension: "device", Value: "desktop", PV: 8, UV: 4},
 	}})
 	res, err := svc.Devices(context.Background(), "800800", "2026-11-01", "2026-11-12")
 	if err != nil {
 		t.Fatalf("Devices 失败: %v", err)
 	}
-	if len(res.Browser) != 1 || res.Browser[0].Value != "Chrome" || res.Browser[0].PV != 8 {
+	if len(res.Browser) != 1 || res.Browser[0].Value != "Chrome" || res.Browser[0].PV != 8 || res.Browser[0].UV != 4 {
 		t.Errorf("浏览器分组错误: %+v", res)
 	}
 	if len(res.System) != 1 || len(res.Device) != 1 {
@@ -177,5 +187,77 @@ func TestStoreErrorPassthrough(t *testing.T) {
 	svc := testService(&stubQuerier{err: errors.New("pg down")})
 	if _, err := svc.Overview(context.Background(), "800800", "2026-11-01", "2026-11-12"); err == nil {
 		t.Error("存储错误应透传，实际为 nil")
+	}
+}
+
+func TestEntryPagesOK(t *testing.T) {
+	svc := testService(&stubQuerier{
+		entry: []store.PageSessionRow{
+			{URL: "/home", Sessions: 4, Bounces: 1, TotalSessions: 10},
+			{URL: "/ad", Sessions: 2, Bounces: 2, TotalSessions: 10},
+		},
+		entryTot: 2,
+	})
+	res, err := svc.EntryPages(context.Background(), "800800", "2026-11-01", "2026-11-12", 1, 20)
+	if err != nil {
+		t.Fatalf("EntryPages 失败: %v", err)
+	}
+	if res.Total != 2 || len(res.Items) != 2 {
+		t.Fatalf("入口页结果错误: %+v", res)
+	}
+	home := res.Items[0]
+	if home.URL != "/home" || home.Sessions != 4 || home.Bounces != 1 {
+		t.Errorf("入口页 /home 汇总错误: %+v", home)
+	}
+	if home.BounceRate == nil || *home.BounceRate < 0.249 || *home.BounceRate > 0.251 {
+		t.Errorf("入口页跳出率应为 0.25: %+v", home.BounceRate)
+	}
+	if home.Share == nil || *home.Share != 0.4 {
+		t.Errorf("入口页占比应为 0.4: %+v", home.Share)
+	}
+}
+
+func TestEntryPagesValidation(t *testing.T) {
+	svc := testService(&stubQuerier{})
+	cases := map[string]struct {
+		from, to string
+		page     int
+		pageSize int
+	}{
+		"页码为零":  {from: "2026-11-01", to: "2026-11-12", page: 0, pageSize: 20},
+		"页大小超限": {from: "2026-11-01", to: "2026-11-12", page: 1, pageSize: 101},
+		"非法日期":  {from: "bad", to: "2026-11-12", page: 1, pageSize: 20},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := svc.EntryPages(context.Background(), "800800", c.from, c.to, c.page, c.pageSize)
+			var rerr *Error
+			if !errors.As(err, &rerr) || rerr.Code != 400 {
+				t.Errorf("%s 应返回 400，实际为 %v", name, err)
+			}
+		})
+	}
+}
+
+func TestExitPagesOK(t *testing.T) {
+	svc := testService(&stubQuerier{
+		exit: []store.PageSessionRow{
+			{URL: "/home", Sessions: 4, TotalSessions: 10},
+		},
+		exitTot: 1,
+	})
+	res, err := svc.ExitPages(context.Background(), "800800", "2026-11-01", "2026-11-12", 1, 20)
+	if err != nil {
+		t.Fatalf("ExitPages 失败: %v", err)
+	}
+	if res.Total != 1 || len(res.Items) != 1 {
+		t.Fatalf("退出页结果错误: %+v", res)
+	}
+	it := res.Items[0]
+	if it.URL != "/home" || it.Sessions != 4 {
+		t.Errorf("退出页 /home 汇总错误: %+v", it)
+	}
+	if it.Share == nil || *it.Share != 0.4 {
+		t.Errorf("退出页占比应为 0.4: %+v", it.Share)
 	}
 }

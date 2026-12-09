@@ -38,6 +38,25 @@ type VisitorKey struct {
 	VisitorID string
 }
 
+// EventKey 标识"应用 + 事件"。event_id 只在应用内唯一，
+// 跨应用同名 event_id 是两条独立事件。
+type EventKey struct {
+	AppID   string
+	EventID string
+}
+
+// Key 返回事件的 (app_id, event_id) 键。
+func (e RawEvent) Key() EventKey {
+	return EventKey{AppID: e.AppID, EventID: e.EventID}
+}
+
+// SessionUpdate 是原始事件的服务端会话回填项。
+type SessionUpdate struct {
+	AppID     string
+	EventID   string
+	SessionID string
+}
+
 // IPKey 标识"应用 + 自然日 + IP 哈希"，用于独立 IP 去重。
 type IPKey struct {
 	AppID  string
@@ -59,6 +78,15 @@ type PageSessionKey struct {
 	Date      time.Time
 	URL       string
 	SessionID string
+}
+
+// DeviceVisitorKey 标识"应用 + 自然日 + 设备维度 + 取值 + 访客"，用于设备维度 UV 去重。
+type DeviceVisitorKey struct {
+	AppID     string
+	Date      time.Time
+	Dimension string
+	Value     string
+	VisitorID string
 }
 
 // StatsDelta 是单个批次产生的聚合增量，由 Aggregator 构建、Worker 落库。
@@ -90,6 +118,7 @@ type DeviceDelta struct {
 	Dimension string
 	Value     string
 	PV        int64
+	UV        int64
 }
 
 // App 对应 apps 表。

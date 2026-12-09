@@ -37,6 +37,16 @@ type DeviceRow struct {
 	Dimension string
 	Value     string
 	PV        int64
+	UV        int64
+}
+
+// PageSessionRow 是入口/退出页聚合行；
+// TotalSessions 为统计窗口内总会话数（供占比计算）。
+type PageSessionRow struct {
+	URL           string
+	Sessions      int64
+	Bounces       int64
+	TotalSessions int64
 }
 
 // GetOverview 汇总日期闭区间内的总览指标；无数据时返回零值。
@@ -109,9 +119,9 @@ func (s *Store) GetPages(ctx context.Context, appID string, from, to time.Time, 
 	return out, total, err
 }
 
-// GetDevices 返回设备维度汇总行。
+// GetDevices 返回设备维度汇总行（PV 与 UV；UV 为各日 UV 之和）。
 func (s *Store) GetDevices(ctx context.Context, appID string, from, to time.Time) ([]DeviceRow, error) {
-	rows, err := s.pool.Query(ctx, `SELECT dimension, value, SUM(pv)
+	rows, err := s.pool.Query(ctx, `SELECT dimension, value, SUM(pv), SUM(uv)
 		FROM daily_device_stats WHERE app_id = $1 AND stat_date BETWEEN $2 AND $3
 		GROUP BY dimension, value ORDER BY dimension, SUM(pv) DESC`,
 		appID, statDate(from), statDate(to))
@@ -122,10 +132,63 @@ func (s *Store) GetDevices(ctx context.Context, appID string, from, to time.Time
 	var out []DeviceRow
 	for rows.Next() {
 		var r DeviceRow
-		if err := rows.Scan(&r.Dimension, &r.Value, &r.PV); err != nil {
+		if err := rows.Scan(&r.Dimension, &r.Value, &r.PV, &r.UV); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// GetEntryPages 返回入口页排行与去重页面总数；会话按开始时刻归属统计窗口。
+func (s *Store) GetEntryPages(ctx context.Context, appID string, from, to time.Time, limit, offset int) ([]PageSessionRow, int, error) {
+	return getPagesBySessionColumn(ctx, s.pool, "entry_url", appID, from, to, limit, offset)
+}
+
+// GetExitPages 返回退出页排行与去重页面总数；会话按开始时刻归属统计窗口。
+func (s *Store) GetExitPages(ctx context.Context, appID string, from, to time.Time, limit, offset int) ([]PageSessionRow, int, error) {
+	return getPagesBySessionColumn(ctx, s.pool, "exit_url", appID, from, to, limit, offset)
+}
+
+// getPagesBySessionColumn 按会话的入口/退出 URL 聚合排行。
+// column 只接受内部常量 entry_url / exit_url，绝不拼接外部输入。
+// 窗口为 [from 当日 00:00 UTC, to 次日 00:00 UTC)。
+func getPagesBySessionColumn(ctx context.Context, db DBTX, column, appID string, from, to time.Time, limit, offset int) ([]PageSessionRow, int, error) {
+	start, end := sessionWindow(from, to)
+	rows, err := db.Query(ctx, `SELECT `+column+`, COUNT(*) AS sessions,
+		COUNT(*) FILTER (WHERE event_count = 1) AS bounces,
+		SUM(COUNT(*)) OVER () AS total_sessions
+		FROM sessions
+		WHERE app_id = $1 AND started_at >= $2 AND started_at < $3
+		GROUP BY `+column+` ORDER BY sessions DESC, `+column+` LIMIT $4 OFFSET $5`,
+		appID, start, end, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	var out []PageSessionRow
+	for rows.Next() {
+		var r PageSessionRow
+		if err := rows.Scan(&r.URL, &r.Sessions, &r.Bounces, &r.TotalSessions); err != nil {
+			return nil, 0, err
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	var total int
+	err = db.QueryRow(ctx, `SELECT COUNT(DISTINCT `+column+`) FROM sessions
+		WHERE app_id = $1 AND started_at >= $2 AND started_at < $3`,
+		appID, start, end).Scan(&total)
+	return out, total, err
+}
+
+// sessionWindow 将 [from, to] 日期闭区间转为会话开始时刻的半开区间 [start, end)（UTC）。
+func sessionWindow(from, to time.Time) (time.Time, time.Time) {
+	f := from.UTC()
+	start := time.Date(f.Year(), f.Month(), f.Day(), 0, 0, 0, 0, time.UTC)
+	t := to.UTC()
+	end := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, 1)
+	return start, end
 }

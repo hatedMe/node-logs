@@ -52,8 +52,8 @@ func TestProcessTxInsertsAndAggregates(t *testing.T) {
 	if len(db.Raw) != 3 {
 		t.Errorf("应落库 3 条原始事件，实际 %d 条", len(db.Raw))
 	}
-	if db.Raw["e1"].BrowserName != "Chrome" || db.Raw["e1"].DeviceType != "desktop" {
-		t.Errorf("原始事件应填充 UA 解析结果: %+v", db.Raw["e1"])
+	if db.GetRaw("800800", "e1").BrowserName != "Chrome" || db.GetRaw("800800", "e1").DeviceType != "desktop" {
+		t.Errorf("原始事件应填充 UA 解析结果: %+v", db.GetRaw("800800", "e1"))
 	}
 	day := testdb.DayKey{AppID: "800800", Day: time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC)}
 	d := db.Daily[day]
@@ -134,12 +134,37 @@ func TestProcessTxDedupsWithinBatch(t *testing.T) {
 	if len(db.Raw) != 2 {
 		t.Fatalf("批内重复只应落库 1 条，实际 raw=%d", len(db.Raw))
 	}
-	if db.Raw["e1"].URL != "/a" {
-		t.Errorf("重复 event_id 应保留首条，实际为 %+v", db.Raw["e1"])
+	if db.GetRaw("800800", "e1").URL != "/a" {
+		t.Errorf("重复 event_id 应保留首条，实际为 %+v", db.GetRaw("800800", "e1"))
 	}
 	day := testdb.DayKey{AppID: "800800", Day: time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC)}
 	if db.Daily[day].PV != 2 {
 		t.Errorf("批内重复不应重复计 PV: %+v", db.Daily[day])
+	}
+}
+
+func TestProcessTxSameEventIDAcrossApps(t *testing.T) {
+	db := testdb.NewFakeStore()
+	db.Apps["800800"] = activeApp("800800")
+	db.Apps["800801"] = activeApp("800801")
+	bp := testProcessor()
+	ctx := context.Background()
+	at := time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)
+
+	// event_id 只在应用内唯一：跨应用同名 event_id 是两条独立事件，不能互相顶掉。
+	events := []store.RawEvent{
+		batchEvent("e1", "800800", "v1", "/a", at),
+		batchEvent("e1", "800801", "v1", "/a", at),
+	}
+	res, err := bp.processTx(ctx, db, events)
+	if err != nil {
+		t.Fatalf("processTx 失败: %v", err)
+	}
+	if res.Total != 2 || res.Dupes != 0 || res.Inserted != 2 {
+		t.Errorf("跨应用同名 event_id 不应折叠: %+v", res)
+	}
+	if len(db.Raw) != 2 {
+		t.Fatalf("应落库 2 条，实际 %d 条", len(db.Raw))
 	}
 }
 
@@ -158,7 +183,7 @@ func TestProcessTxBackfillsSessionID(t *testing.T) {
 	if _, err := bp.processTx(ctx, db, events); err != nil {
 		t.Fatalf("processTx 失败: %v", err)
 	}
-	s1, s2, s3 := db.Raw["e1"].SessionID, db.Raw["e2"].SessionID, db.Raw["e3"].SessionID
+	s1, s2, s3 := db.GetRaw("800800", "e1").SessionID, db.GetRaw("800800", "e2").SessionID, db.GetRaw("800800", "e3").SessionID
 	if s1 == "" || s1 != s2 {
 		t.Errorf("同访客原始事件应回填同一 session_id: %q %q", s1, s2)
 	}
@@ -213,7 +238,7 @@ func TestProcessTxNormalizesZeroTimes(t *testing.T) {
 	if _, err := bp.processTx(context.Background(), db, []store.RawEvent{e}); err != nil {
 		t.Fatalf("processTx 失败: %v", err)
 	}
-	got := db.Raw["e1"]
+	got := db.GetRaw("800800", "e1")
 	if got.EventTime.IsZero() || got.ReceivedAt.IsZero() {
 		t.Errorf("零时间应被规范化: %+v", got)
 	}

@@ -42,8 +42,11 @@ func (f *fakeStore) InsertSession(_ context.Context, s store.Session) error {
 
 func (f *fakeStore) ExtendSession(_ context.Context, sessionID string, endedAt time.Time, exitURL string) (int64, error) {
 	s := f.sessions[sessionID]
-	s.EndedAt = endedAt
-	s.ExitURL = exitURL
+	// 与存储层一致：乱序旧事件不回退 ended_at、不覆盖更晚的 exit_url。
+	if endedAt.After(s.EndedAt) {
+		s.EndedAt = endedAt
+		s.ExitURL = exitURL
+	}
 	s.EventCount++
 	f.extended = append(f.extended, sessionID)
 	return s.EventCount, nil
@@ -99,6 +102,32 @@ func TestAssignExtendSession(t *testing.T) {
 	}
 	if third.BounceDelta != 0 {
 		t.Errorf("第三事件不应再调整跳出: %+v", third)
+	}
+}
+
+func TestAssignOutOfOrderEventKeepsWindow(t *testing.T) {
+	db := newFakeStore()
+	tr := NewTracker(30 * time.Minute)
+	ctx := context.Background()
+	at := time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)
+
+	first, err := tr.Assign(ctx, db, "800800", "v1", at, "/a")
+	if err != nil {
+		t.Fatalf("Assign 失败: %v", err)
+	}
+	if _, err := tr.Assign(ctx, db, "800800", "v1", at.Add(20*time.Minute), "/b"); err != nil {
+		t.Fatalf("Assign 失败: %v", err)
+	}
+	// 乱序补发的旧事件不得回退会话窗口，否则后续事件会被误判超时拆成新会话。
+	if _, err := tr.Assign(ctx, db, "800800", "v1", at.Add(5*time.Minute), "/stale"); err != nil {
+		t.Fatalf("Assign 失败: %v", err)
+	}
+	late, err := tr.Assign(ctx, db, "800800", "v1", at.Add(40*time.Minute), "/c")
+	if err != nil {
+		t.Fatalf("Assign 失败: %v", err)
+	}
+	if late.IsNew || late.SessionID != first.SessionID {
+		t.Errorf("乱序事件后 40 分钟内应归属同一会话: %+v", late)
 	}
 }
 

@@ -12,8 +12,25 @@ import (
 // migrationsFS 内嵌仓库根目录的 migrations/*.sql。
 var migrationsFS = nodelogsMigrations.FS
 
+// migrationsLockKey 是迁移互斥的 PostgreSQL 咨询锁键（hashtextextended('node-logs:migrations')）。
+const migrationsLockKey int64 = 7246013380743843131
+
 // Migrate 按文件名顺序应用全部未执行迁移；重复调用安全。
+// server 与 worker 启动时都会迁移，先取咨询锁串行化，避免并发执行同一迁移文件。
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("store: 获取迁移连接失败: %w", err)
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, migrationsLockKey); err != nil {
+		return fmt.Errorf("store: 获取迁移锁失败: %w", err)
+	}
+	defer func() {
+		// 用 Background 释放：ctx 取消时也不能把锁留给连接池里的下一个使用者。
+		_, _ = conn.Exec(context.Background(), `SELECT pg_advisory_unlock($1)`, migrationsLockKey)
+	}()
+
 	if _, err := pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version TEXT PRIMARY KEY,
 		applied_at TIMESTAMPTZ NOT NULL DEFAULT now()

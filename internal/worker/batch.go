@@ -14,8 +14,8 @@ import (
 // Store 是批处理依赖的存储子集；*store.Tx 已实现全部方法。
 type Store interface {
 	aggregation.Store
-	InsertRawEventsReturning(ctx context.Context, events []store.RawEvent) ([]string, error)
-	UpdateRawSessionIDs(ctx context.Context, pairs map[string]string) error
+	InsertRawEventsReturning(ctx context.Context, events []store.RawEvent) ([]store.EventKey, error)
+	UpdateRawSessionIDs(ctx context.Context, updates []store.SessionUpdate) error
 	GetAppByID(ctx context.Context, appID string) (*store.App, error)
 }
 
@@ -56,9 +56,9 @@ func (b *BatchProcessor) processTx(ctx context.Context, db Store, events []store
 	if len(events) == 0 {
 		return res, nil
 	}
-	// 批内按 event_id 去重（保留首条）：否则重复 ID 会同时命中插入返回集合，
-	// 导致 PV 与明细重复计数。跨批次重复仍由 event_id 主键保证幂等。
-	events = dedupeByEventID(events, &res)
+	// 批内按 (app_id, event_id) 去重（保留首条）：否则重复 ID 会同时命中插入返回集合，
+	// 导致 PV 与明细重复计数。跨批次重复仍由 (app_id, event_id) 主键保证幂等。
+	events = dedupeByEventKey(events, &res)
 	now := time.Now().UTC()
 
 	kept := make([]store.RawEvent, 0, len(events))
@@ -114,38 +114,40 @@ func (b *BatchProcessor) processTx(ctx context.Context, db Store, events []store
 	if len(inserted) == 0 {
 		return res, nil
 	}
-	fresh := make([]store.RawEvent, 0, len(inserted))
-	freshIDs := map[string]bool{}
-	for _, id := range inserted {
-		freshIDs[id] = true
+	// 只有真正首次落库的事件参与聚合；跨批次重复由 (app_id, event_id) 主键过滤。
+	freshSet := make(map[store.EventKey]bool, len(inserted))
+	for _, k := range inserted {
+		freshSet[k] = true
 	}
+	fresh := make([]store.RawEvent, 0, len(inserted))
 	for _, e := range kept {
-		if freshIDs[e.EventID] {
+		if freshSet[e.Key()] {
 			fresh = append(fresh, e)
 		}
 	}
 	res.Inserted = len(fresh)
-	mapping, err := b.Agg.ApplyWithSessions(ctx, db, fresh)
+	updates, err := b.Agg.ApplyWithSessions(ctx, db, fresh)
 	if err != nil {
 		return res, err
 	}
 	// 回填原始事件的服务端会话 ID，便于按会话追溯明细。
-	if err := db.UpdateRawSessionIDs(ctx, mapping); err != nil {
+	if err := db.UpdateRawSessionIDs(ctx, updates); err != nil {
 		return res, err
 	}
 	return res, nil
 }
 
-// dedupeByEventID 按 event_id 折叠批内重复事件，只保留首条，并在 res 中记录折叠数。
-func dedupeByEventID(events []store.RawEvent, res *ProcessResult) []store.RawEvent {
-	seen := make(map[string]bool, len(events))
+// dedupeByEventKey 按 (app_id, event_id) 折叠批内重复事件，只保留首条，
+// 并在 res 中记录折叠数。
+func dedupeByEventKey(events []store.RawEvent, res *ProcessResult) []store.RawEvent {
+	seen := make(map[store.EventKey]bool, len(events))
 	unique := make([]store.RawEvent, 0, len(events))
 	for _, e := range events {
-		if seen[e.EventID] {
+		if seen[e.Key()] {
 			res.Dupes++
 			continue
 		}
-		seen[e.EventID] = true
+		seen[e.Key()] = true
 		unique = append(unique, e)
 	}
 	return unique

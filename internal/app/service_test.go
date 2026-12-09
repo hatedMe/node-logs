@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,14 +44,34 @@ func testService(t *testing.T) *Service {
 func TestRegisterValidation(t *testing.T) {
 	svc := &Service{Store: stubStore{}, JWTSecret: "s", JWTTTL: time.Hour}
 	cases := map[string]RegisterRequest{
-		"缺少 name":     {Category: "web", Username: "u", Password: "p"},
-		"缺少 category": {Name: "n", Username: "u", Password: "p"},
-		"缺少 username": {Name: "n", Category: "web", Password: "p"},
+		"缺少 name":     {Category: "web", Username: "u", Password: "pass-1"},
+		"缺少 category": {Name: "n", Username: "u", Password: "pass-1"},
+		"缺少 username": {Name: "n", Category: "web", Password: "pass-1"},
 		"缺少 password": {Name: "n", Category: "web", Username: "u"},
 	}
 	for name, req := range cases {
 		t.Run(name, func(t *testing.T) {
 			_, err := svc.Register(context.Background(), req)
+			var appErr *Error
+			if !errors.As(err, &appErr) || appErr.Code != 400 {
+				t.Errorf("%s 应返回 400 错误，实际为 %v", name, err)
+			}
+		})
+	}
+}
+
+func TestRegisterCredentialConstraints(t *testing.T) {
+	svc := testService(t)
+	ctx := context.Background()
+	cases := map[string]RegisterRequest{
+		"密码过短":  {Name: "n", Category: "web", Username: "alice", Password: "12345"},
+		"密码过长":  {Name: "n", Category: "web", Username: "alice", Password: strings.Repeat("a", 73)},
+		"用户名过长": {Name: "n", Category: "web", Username: strings.Repeat("u", 65), Password: "pass-1"},
+		"名称过长":  {Name: strings.Repeat("n", 65), Category: "web", Username: "alice", Password: "pass-1"},
+	}
+	for name, req := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := svc.Register(ctx, req)
 			var appErr *Error
 			if !errors.As(err, &appErr) || appErr.Code != 400 {
 				t.Errorf("%s 应返回 400 错误，实际为 %v", name, err)
@@ -106,7 +127,7 @@ func TestRegisterDuplicateUsername(t *testing.T) {
 	svc := testService(t)
 	ctx := context.Background()
 
-	req := RegisterRequest{Name: "n", Category: "web", Username: "dup", Password: "p"}
+	req := RegisterRequest{Name: "n", Category: "web", Username: "dup", Password: "pass-1"}
 	if _, err := svc.Register(ctx, req); err != nil {
 		t.Fatalf("首次注册失败: %v", err)
 	}
@@ -120,7 +141,7 @@ func TestRegisterDuplicateUsername(t *testing.T) {
 func TestLoginEmptySecret(t *testing.T) {
 	// 空密钥必须在触达存储层之前拒绝（stub 存储任何调用都会失败）。
 	svc := &Service{Store: stubStore{}, JWTSecret: "", JWTTTL: time.Hour}
-	_, err := svc.Login(context.Background(), LoginRequest{Username: "alice", Password: "p"})
+	_, err := svc.Login(context.Background(), LoginRequest{Username: "alice", Password: "pass-1"})
 	var appErr *Error
 	if !errors.As(err, &appErr) || appErr.Code != 500 {
 		t.Fatalf("空 JWT 密钥应返回 500 错误，实际为 %v", err)
@@ -197,7 +218,7 @@ func TestLoginRejects(t *testing.T) {
 	svc := testService(t)
 	ctx := context.Background()
 
-	if _, err := svc.Register(ctx, RegisterRequest{Name: "n", Category: "web", Username: "alice", Password: "right"}); err != nil {
+	if _, err := svc.Register(ctx, RegisterRequest{Name: "n", Category: "web", Username: "alice", Password: "right-pass"}); err != nil {
 		t.Fatalf("注册失败: %v", err)
 	}
 	cases := map[string]LoginRequest{

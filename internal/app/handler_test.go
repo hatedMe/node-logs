@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/hatedMe/node-logs/internal/auth"
@@ -58,9 +59,21 @@ func TestHandlerRegister(t *testing.T) {
 	}
 }
 
+func TestHandlerRegisterRejectsTrailingGarbage(t *testing.T) {
+	h := testHandler(t)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register",
+		strings.NewReader(`{"name":"n","category":"web","username":"alice","password":"pass-1"} trailing`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.Register(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("尾随垃圾的请求体应返回 400，实际 %d", rec.Code)
+	}
+}
+
 func TestHandlerRegisterDuplicate(t *testing.T) {
 	h := testHandler(t)
-	req := RegisterRequest{Name: "n", Category: "web", Username: "dup", Password: "p"}
+	req := RegisterRequest{Name: "n", Category: "web", Username: "dup", Password: "pass-1"}
 	if status, _ := postJSON(t, h.Register, "/api/v1/auth/register", req); status != http.StatusOK {
 		t.Fatalf("首次注册应返回 200，实际为 %d", status)
 	}

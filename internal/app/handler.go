@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 
 	"github.com/hatedMe/node-logs/internal/auth"
@@ -68,7 +69,13 @@ func (h *Handler) CreateApp(w http.ResponseWriter, r *http.Request) {
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+	decoder := json.NewDecoder(r.Body)
+	if err := decoder.Decode(v); err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "请求体不是合法 JSON")
+		return false
+	}
+	// 拒绝尾随内容：{"a":1}garbage 或连续两个 JSON 体都必须报错。
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
 		httpx.WriteError(w, http.StatusBadRequest, "请求体不是合法 JSON")
 		return false
 	}

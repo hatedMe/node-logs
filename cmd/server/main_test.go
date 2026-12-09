@@ -12,6 +12,7 @@ import (
 	"github.com/hatedMe/node-logs/internal/collector"
 	"github.com/hatedMe/node-logs/internal/health"
 	"github.com/hatedMe/node-logs/internal/metrics"
+	"github.com/hatedMe/node-logs/internal/ratelimit"
 	"github.com/hatedMe/node-logs/internal/store"
 )
 
@@ -40,7 +41,9 @@ func testOpsRouter() (*metrics.Registry, *health.Handler, http.Handler) {
 	reg := metrics.New()
 	h := &health.Handler{PG: opsFakePinger{}, Redis: opsFakePinger{}}
 	// 应用/报表处理器在路由注册时不调用，传 nil 即可。
-	return reg, h, newRouter(collect, nil, nil, nil, "test-secret", h, reg)
+	return reg, h, newRouter(routerDeps{
+		collect: collect, jwtSecret: "test-secret", health: h, reg: reg,
+	})
 }
 
 func TestOpsRoutes(t *testing.T) {
@@ -81,10 +84,63 @@ func TestReadyzDegraded503(t *testing.T) {
 		Publisher:  opsFakePublisher{},
 	}
 	h := &health.Handler{PG: opsFakePinger{err: fmt.Errorf("pg down")}, Redis: opsFakePinger{}}
-	r := newRouter(collect, nil, nil, nil, "test-secret", h, metrics.New())
+	r := newRouter(routerDeps{
+		collect: collect, jwtSecret: "test-secret", health: h, reg: metrics.New(),
+	})
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("/readyz 依赖故障时应为 503，实际 %d", rec.Code)
+	}
+}
+
+func newCollectHandler() *collector.CollectorHandler {
+	return &collector.CollectorHandler{
+		Normalizer: &collector.EventNormalizer{IPSalt: "test-salt"},
+		Validator:  collector.Validator{MaxURLLength: 2048},
+		Apps:       opsFakeApps{},
+		Publisher:  opsFakePublisher{},
+	}
+}
+
+func TestCollectRateLimited(t *testing.T) {
+	r := newRouter(routerDeps{
+		collect:   newCollectHandler(),
+		jwtSecret: "test-secret",
+		collectRL: ratelimit.New(1, 1),
+	})
+	url := fmt.Sprintf("/pingd/front/web?pvid=800800&uvmark=u1&url=/home&d=%d", time.Now().UnixMilli())
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, url, nil))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("首次请求应放行，实际 %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, url, nil))
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("超出速率应返回 429，实际 %d", rec.Code)
+	}
+}
+
+func TestMetricsRequiresToken(t *testing.T) {
+	r := newRouter(routerDeps{
+		collect:      newCollectHandler(),
+		jwtSecret:    "test-secret",
+		reg:          metrics.New(),
+		metricsToken: "op-token",
+	})
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("缺少令牌应返回 401，实际 %d", rec.Code)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	req.Header.Set("Authorization", "Bearer op-token")
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("携带令牌应返回 200，实际 %d", rec.Code)
 	}
 }

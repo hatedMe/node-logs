@@ -48,7 +48,7 @@ server 和 worker 是两个独立进程，可分别扩容。采集热路径不�
 | 会话 | 同一访客连续访问，间隔不超过 SESSION_TIMEOUT 归为一个会话 |
 | 跳出率 | 单事件会话数 / 总会话数；没有会话时返回 null |
 
-原始事件默认保留 30 天，聚合结果不随原始事件清理任务删除。
+原始事件默认保留 30 天（RETENTION_DAYS），聚合结果不随原始事件清理任务删除。会话与日去重明细（daily_visitors 等）默认永不清理；按部署容量需要可设 AGGREGATE_RETENTION_DAYS 定期清理（超窗后极晚补发的历史事件会重新计入 UV/IP）。
 
 ## 快速开始
 
@@ -132,7 +132,16 @@ SDK 默认上报 GET /pingd/front/web，也支持 POST /api/v1/collect。每次�
 curl -i 'http://127.0.0.1:8080/pingd/front/web?pvid=800800&uvmark=user-1&url=/home&event_id=demo-1&session_id=session-1&d=1762992000000'
 ~~~
 
-采集成功返回 204 No Content；添加 fmt=gif 时返回 200 和 1×1 透明 GIF。pvid（应用 ID）必填，应用必须存在且状态为 active。
+采集成功返回 204 No Content；添加 fmt=gif 时返回 200 和 1×1 透明 GIF。pvid（应用 ID）必填，应用必须存在且状态为 active。事件时间 d 不得超前服务端 24 小时以上，也不得早于 MAX_EVENT_AGE（默认 30 天）之前。
+
+采集接口按客户端 IP 限流（RATE_LIMIT_COLLECT_RPS，默认 50/秒），注册登录接口另有独立限流（RATE_LIMIT_AUTH_RPS，默认 5/秒），超限返回 429。服务端与移动端上报方可选启用 HMAC 签名（浏览器 SDK 无需签名）：
+
+~~~text
+ts  = Unix 秒
+sig = hex(HMAC-SHA256(secret_key, app_id + ":" + event_id + ":" + ts))
+~~~
+
+携带 sig 时必须校验通过（ts 偏差超过 5 分钟拒绝）；设置 REQUIRE_COLLECT_SIG=true 可强制全部请求签名。event_id 在应用内唯一，跨应用同名 event_id 互不影响。
 
 ### 注册、登录和应用
 
@@ -183,7 +192,9 @@ worker 另在 :9090（METRICS_ADDR 可覆盖，置空禁用）暴露同一组运
 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | HTTP_ADDR | :8080 | HTTP 监听地址 |
+| LOG_LEVEL | info | 结构化日志级别（debug/info/warn/error） |
 | METRICS_ADDR | :9090 | worker 运维端口监听地址，置空禁用 |
+| METRICS_TOKEN | 空 | 非空时 /metrics 需要 Authorization: Bearer <token> |
 | DATABASE_URL | 必填 | PostgreSQL DSN；也支持 POSTGRES_DSN |
 | REDIS_ADDR | 127.0.0.1:6379 | Redis 地址 |
 | REDIS_PASSWORD / REDIS_DB | 空 / 0 | Redis 认证和逻辑库 |
@@ -195,8 +206,13 @@ worker 另在 :9090（METRICS_ADDR 可覆盖，置空禁用）暴露同一组运
 | BATCH_SIZE / BATCH_TIMEOUT | 500 / 2s | worker 批量参数 |
 | SESSION_TIMEOUT | 30m | 会话超时时间 |
 | RETENTION_DAYS | 30 | 原始事件保留天数 |
+| AGGREGATE_RETENTION_DAYS | 0 | 会话与日去重明细保留天数，<=0 不清理 |
 | TRUST_PROXY_HEADERS | false | 是否信任 X-Forwarded-For、X-Real-IP |
 | MAX_URL_LENGTH | 2048 | URL 字符数上限 |
+| MAX_EVENT_AGE | 720h | 事件时间最早距今时长，<=0 不限制；回放久远历史前临时调大 |
+| REQUIRE_COLLECT_SIG | false | 为 true 时采集请求必须携带 HMAC 签名 |
+| RATE_LIMIT_COLLECT_RPS / RATE_LIMIT_COLLECT_BURST | 50 / 100 | 采集接口按 IP 限流（每秒令牌/突发），<=0 不限流 |
+| RATE_LIMIT_AUTH_RPS / RATE_LIMIT_AUTH_BURST | 5 / 10 | 注册登录接口按 IP 限流，<=0 不限流 |
 | REPORT_MAX_RANGE_DAYS / REPORT_TIMEOUT | 90 / 5s | 报表查询限制 |
 | APP_CACHE_TTL | 1m | 采集端应用状态缓存时间 |
 
