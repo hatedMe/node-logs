@@ -109,6 +109,34 @@ func TestTrendOK(t *testing.T) {
 	}
 }
 
+func TestTrendFillsMissingUTCDates(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		rows []store.TrendRow
+	}{
+		{name: "跨年缺天", rows: []store.TrendRow{{Date: time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC), PV: 5, Sessions: 2, Bounces: 1}}},
+		{name: "整段无数据"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := testService(&stubQuerier{trend: tc.rows}).Trend(context.Background(), "800800", "2026-12-29", "2027-01-04")
+			wantDates := []string{"2026-12-29", "2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02", "2027-01-03", "2027-01-04"}
+			if err != nil || len(got) != len(wantDates) {
+				t.Fatalf("应返回 7 天趋势，实际为 %+v，err=%v", got, err)
+			}
+			for i, date := range wantDates {
+				p := got[i]
+				if i == 2 && len(tc.rows) > 0 {
+					if p.Date != date || p.PV != 5 || p.Sessions != 2 || p.BounceRate == nil || *p.BounceRate != 0.5 {
+						t.Errorf("已有记录被改变: %+v", p)
+					}
+				} else if p != (TrendPoint{Date: date}) {
+					t.Errorf("%s 应返回零计数和空跳出率: %+v", date, p)
+				}
+			}
+		})
+	}
+}
+
 func TestPagesOK(t *testing.T) {
 	svc := testService(&stubQuerier{
 		pages: []store.PageRow{{URL: "/a", PV: 12, UV: 5, Sessions: 3}},

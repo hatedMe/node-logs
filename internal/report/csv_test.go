@@ -39,6 +39,19 @@ func TestOverviewCSVDelivery(t *testing.T) {
 	}
 }
 
+func TestTrendCSVIncludesMissingDay(t *testing.T) {
+	q := &stubQuerier{}
+	h := &Handler{Service: testService(q)}
+	chain := testChain(t, q, ownedGetter(), h.Trend)
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/v1/reports/trend?app_id=800800&from=2027-01-01&to=2027-01-01&format=csv", nil)
+	rec := httptest.NewRecorder()
+	chain.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "\n2027-01-01,0,0,0,0,\n") {
+		t.Fatalf("缺失日期应导出零计数和空跳出率，实际 %d: %q", rec.Code, rec.Body.String())
+	}
+}
+
 func TestEntryPagesCSVDelivery(t *testing.T) {
 	q := &stubQuerier{
 		entry:    []store.PageSessionRow{{URL: "/home", Sessions: 4, Bounces: 1, TotalSessions: 10}},

@@ -201,10 +201,16 @@ func (s *Service) Trend(ctx context.Context, appID, fromStr, toStr string) ([]Tr
 	if err != nil {
 		return nil, err
 	}
-	out := make([]TrendPoint, 0, len(rows))
+	byDate := make(map[string]store.TrendRow, len(rows))
 	for _, r := range rows {
+		byDate[r.Date.UTC().Format(time.DateOnly)] = r
+	}
+	out := make([]TrendPoint, 0, int(to.Sub(from)/(24*time.Hour))+1)
+	for day := from; !day.After(to); day = day.AddDate(0, 0, 1) {
+		date := day.Format(time.DateOnly)
+		r := byDate[date]
 		out = append(out, TrendPoint{
-			Date: r.Date.UTC().Format("2006-01-02"),
+			Date: date,
 			PV:   r.PV, UV: r.UV, IPCount: r.IPCount, Sessions: r.Sessions,
 			BounceRate: bounceRate(r.Bounces, r.Sessions),
 		})
