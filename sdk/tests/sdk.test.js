@@ -4,7 +4,7 @@
 const { describe, it, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 
-const SDK_PATH = '../src/index.js';
+const SDK_PATH = '../src/index.ts';
 
 // 构造最小浏览器环境 mock。
 function createWindow() {
@@ -39,7 +39,8 @@ function createWindow() {
 function loadSDK(win) {
   global.window = win;
   delete require.cache[require.resolve(SDK_PATH)];
-  return require(SDK_PATH);
+  require(SDK_PATH);
+  return win.siteH5;
 }
 
 afterEach(() => {
@@ -53,6 +54,12 @@ function queryOf(url) {
 }
 
 describe('siteH5 SDK（Go 采集器兼容）', () => {
+  it('浏览器全局只暴露 SDK 的公开方法', () => {
+    const win = createWindow();
+    loadSDK(win);
+    assert.deepEqual(Object.keys(win.siteH5).sort(), ['clickStat', 'configure', 'pgv']);
+  });
+
   it('无 sendBeacon 时用 Image Beacon 上报全部旧参数', () => {
     const win = createWindow();
     delete win.navigator.sendBeacon;

@@ -1,0 +1,11 @@
+{
+  "compilerOptions": {
+    "target": "ES5",
+    "moduleDetection": "force",
+    "strict": true,
+    "alwaysStrict": false,
+    "types": [],
+    "sourceMap": true
+  },
+  "include": ["src/index.ts"]
+}

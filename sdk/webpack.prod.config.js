@@ -9,7 +9,7 @@ const path = require('path');
 
 module.exports = {
     mode: 'production',
-    entry: path.join(__dirname, 'src', 'index'),
+    entry: path.join(__dirname, 'src', 'index.ts'),
     output: {
         filename: 'index.js',
         path: path.resolve(__dirname, 'dist')
@@ -17,12 +17,12 @@ module.exports = {
     module: {
         rules: [
             {
-                test: /.js?$/,
+                test: /\.ts$/,
                 include: [path.resolve(__dirname, 'src')],
                 exclude: [
                     path.resolve(__dirname, 'node_modules')
                 ],
-                loader: 'babel-loader',
+                use: ['babel-loader', 'ts-loader'],
             }
         ]
     },
