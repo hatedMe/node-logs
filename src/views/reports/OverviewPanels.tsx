@@ -2,26 +2,26 @@ import * as React from 'react'
 import { formatCellValue } from '../../types/modules'
 import type { RankItem, TableData, TableRow } from '../../types/modules'
 import { formatMetricValue, METRIC_LABELS } from '../../types/report'
-import type { TrendPoint } from '../../types/report'
+import type { MetricKey, TrendPoint } from '../../types/report'
 
-const SERIES = [
-  { key: 'pv', color: '#285da8', dash: undefined },
-  { key: 'uv', color: '#a04014', dash: '8 4' },
-  { key: 'ip', color: '#10865a', dash: '2 4' }
-] as const
+const TONES = [
+  { color: '#285da8', dash: undefined },
+  { color: '#a04014', dash: '8 4' },
+  { color: '#10865a', dash: '2 4' }
+]
+const SERIES_KEYS: MetricKey[] = ['pv', 'uv', 'ip']
 
-type TrendMetric = (typeof SERIES)[number]['key']
-
-export function OverviewTrend({ points }: { points: TrendPoint[] }) {
-  const [hidden, setHidden] = React.useState<TrendMetric[]>([])
+export function OverviewTrend({ points, metrics = ['pv', 'uv', 'ip'], title = '流量趋势' }: { points: TrendPoint[]; metrics?: MetricKey[]; title?: string }) {
+  const SERIES = metrics.map((key, index) => ({ key, ...TONES[SERIES_KEYS.includes(key) ? SERIES_KEYS.indexOf(key) : index % TONES.length] }))
+  const [hidden, setHidden] = React.useState<MetricKey[]>([])
   const [activeDate, setActiveDate] = React.useState('')
   const active = points.find((point) => point.date === activeDate)
   const visible = SERIES.filter(({ key }) => !hidden.includes(key))
   const x = (i: number) => points.length === 1 ? 320 : 46 + i * 570 / (points.length - 1)
   const labelStep = Math.max(1, Math.ceil(points.length / 6))
 
-  return <section className="el-card overview-panel-card" aria-label="流量趋势">
-    <h2 className="el-card__header">流量趋势</h2>
+  return <section className="el-card overview-panel-card" aria-label={title}>
+    <h2 className="el-card__header">{title}</h2>
     <div className="el-card__body">
       {points.length === 0 ? <p>暂无趋势数据</p> : <>
         <div className="overview-chart-legend">
@@ -69,9 +69,9 @@ export function OverviewTrend({ points }: { points: TrendPoint[] }) {
   </section>
 }
 
-export function OverviewSources({ items }: { items: RankItem[] }) {
-  return <section className="el-card overview-panel-card" aria-label="来源构成">
-    <h2 className="el-card__header">来源构成</h2>
+export function OverviewSources({ items, title = '来源构成' }: { items: RankItem[]; title?: string }) {
+  return <section className="el-card overview-panel-card" aria-label={title}>
+    <h2 className="el-card__header">{title}</h2>
     <div className="el-card__body">
       {items.length === 0 ? <p>暂无构成数据</p> : <ul className="overview-sources">
         {items.map((item) => <li key={item.name}>

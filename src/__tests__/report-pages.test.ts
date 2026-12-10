@@ -53,9 +53,7 @@ describe('20 个还原报表页逐一渲染', () => {
     // 页面标题与菜单名一致（还原目录逐页对应）
     expect(root.find('h1').text()).toBe(pageMeta(key).label)
     expect(root.find('.navigation-report__metrics').exists()).toBe(true)
-    const rows = key === 'overview'
-      ? root.findAll('table[aria-label="Top10 搜索词"] tbody tr')
-      : root.findAll('tbody tr.el-table__row')
+    const rows = root.findAll('table:not([aria-label="流量趋势数据"]) tbody tr')
     expect(rows.length).toBeGreaterThan(0)
   })
 

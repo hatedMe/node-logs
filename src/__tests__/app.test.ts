@@ -27,7 +27,10 @@ beforeEach(() => {
   document.body.innerHTML = ''
 })
 
+const wrappers: Array<ReturnType<typeof mount>> = []
+
 afterEach(() => {
+  while (wrappers.length) wrappers.pop()?.unmount()
   ElMessage.closeAll()
   resetModuleMockScenario()
   resetAppContext()
@@ -38,6 +41,7 @@ afterEach(() => {
 
 async function mountApp() {
   const wrapper = mount(App, { global: plugins })
+  wrappers.push(wrapper)
   await nextTick()
   return wrapper
 }
