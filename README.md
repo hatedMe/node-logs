@@ -8,7 +8,6 @@
 frontend/             管理前端（React + TypeScript + SCSS）
 backend/              Go 模块（cmd/server、cmd/worker、internal、migrations、scripts）
 sdk/                  浏览器埋点 SDK（src、tests、examples）
-legacy/node-server/   旧 Node.js 服务，独立安装依赖
 deploy/               PostgreSQL、Redis 部署配置
 docs/                 设计与运维文档
 ~~~
@@ -27,7 +26,7 @@ pnpm test             # 依次执行前端、SDK 和 Go 测试
 
 可分别使用 `build:frontend`、`build:sdk`、`build:backend` 和 `test:frontend`、`test:sdk`、`test:backend`。产物分别位于 `frontend/dist/`、`sdk/dist/`、`backend/bin/`，互不覆盖。`pnpm preview` 预览前端构建结果，`pnpm lint:backend` 执行 Go vet。`pnpm infra:down` 停止 PostgreSQL、Redis。
 
-管理前端当前使用模拟报表数据，目录拆分不包含真实 API 接入。旧 Node 服务的安装和启动方式见 [旧服务说明](legacy/node-server/README.md)。
+管理前端当前使用模拟报表数据，目录拆分不包含真实 API 接入。
 
 ## 当前能力
 
@@ -260,5 +259,5 @@ GitHub Actions 还会执行 PostgreSQL 迁移检查、运维脚本 smoke test �
 - [Go 迁移计划](docs/superpowers/plans/2026-11-12-golang-migration.md)
 - [数据库迁移脚本](backend/migrations/)
 
-Node.js 旧服务目录 legacy/node-server/ 暂保留用于迁移期间的回滚和协议兼容；新部署、开发和报表链路以 Go 服务为准。
+旧 Node.js 后端已从仓库移除，后端开发和部署统一使用 Go 服务。Node.js 仍用于前端及 SDK 的开发、构建和测试。
 
