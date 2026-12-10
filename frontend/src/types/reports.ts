@@ -2,8 +2,7 @@
 // 每个报表页的生成器返回 ReportPageData，按需填充可选区块；
 // mock 层与页面组件只能通过这些类型协作，字段含义与原版报表一一对应。
 
-import type { Ref } from 'vue'
-import type { FunnelStep, HeatCell, ModuleFilters, RankItem, StatCard, TableData } from './modules'
+import type { FunnelStep, HeatCell, RankItem, StatCard, TableData } from './modules'
 import type { GeoRow, TrendPoint } from './report'
 
 export interface ReportPageData {
@@ -30,19 +29,6 @@ export interface ReportPageData {
 export interface ReportPageTab {
   key: 'main' | 'secondary'
   label: string
-}
-
-/** useModulePage 装配结果的最小契约：ReportShell 与各报表页只依赖这些字段。 */
-export interface ReportPageApi {
-  filters: Ref<ModuleFilters>
-  data: Ref<ReportPageData | null>
-  loading: Ref<boolean>
-  error: Ref<string | null>
-  hasContent: Ref<boolean>
-  onQuery: () => Promise<boolean>
-  onReset: () => Promise<boolean>
-  onRetry: () => Promise<boolean>
-  onExport: () => void
 }
 
 /** 报表页通用 CSV：导出当前 Tab 的明细表。 */

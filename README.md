@@ -5,7 +5,7 @@
 ## 目录与开发命令
 
 ~~~text
-frontend/             管理前端（React 主入口，保留 Vue 组件与测试）
+frontend/             管理前端（React + TypeScript + SCSS）
 backend/              Go 模块（cmd/server、cmd/worker、internal、migrations、scripts）
 sdk/                  浏览器埋点 SDK（src、tests、examples）
 legacy/node-server/   旧 Node.js 服务，独立安装依赖
