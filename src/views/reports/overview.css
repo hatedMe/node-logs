@@ -1,0 +1,27 @@
+.overview-react .overview-options { display: inline-flex; align-items: center; flex-wrap: wrap; padding: 4px 0; }
+.overview-react .overview-options button { white-space: nowrap; }
+.overview-react .filter-date { padding: 3px; margin: 4px 8px; }
+.overview-react input { max-width: 100%; }
+.overview-react .overview-panel-card { min-width: 0; }
+.overview-react .overview-panel-card h2 { margin: 0; }
+.overview-react .overview-panel-card :is(p, summary) { font-size: 12px; }
+.overview-react .overview-table-scroll { overflow-x: auto; }
+.overview-react table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.overview-react :is(th, td) { border-bottom: 1px solid var(--el-border-color-lighter); padding: 8px; text-align: left; white-space: nowrap; }
+.overview-react :is(th, td) button, .overview-react .navigation-report__tools button { border: 0; padding: 2px; color: inherit; background: transparent; cursor: pointer; }
+.overview-react button:disabled { opacity: .5; cursor: not-allowed; }
+.overview-react .overview-pagination { display: flex; justify-content: end; align-items: center; gap: 8px; margin-top: 12px; }
+.overview-react dialog { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(340px, 90vw); max-height: 100vh; overflow: auto; border: 1px solid var(--el-border-color); box-shadow: var(--el-box-shadow); z-index: 20; }
+.overview-react dialog dl { display: grid; grid-template-columns: auto 1fr; gap: 8px; }
+.overview-react dialog dd { margin: 0; overflow-wrap: anywhere; }
+.overview-react .overview-trend { display: block; width: 100%; }
+.overview-react .overview-trend line { stroke: var(--el-border-color); }
+.overview-react .overview-trend .overview-crosshair { stroke: var(--el-text-color-secondary); }
+.overview-react .overview-trend text { font-size: 11px; fill: var(--el-text-color-secondary); }
+.overview-react .overview-chart-legend { display: flex; flex-wrap: wrap; gap: 6px; }
+.overview-react .overview-chart-legend svg { width: 22px; height: 8px; margin-right: 4px; }
+.overview-react .overview-chart-legend button[aria-pressed='false'] { opacity: .5; }
+.overview-react .overview-sources { padding: 0; list-style: none; }
+.overview-react .overview-sources li { display: grid; grid-template-columns: minmax(58px, auto) minmax(32px, 1fr) 52px; align-items: center; gap: 8px; margin: 12px 0; font-size: 13px; }
+.overview-react .overview-sources meter { width: 100%; }
+.overview-react .overview-sources b { text-align: right; }

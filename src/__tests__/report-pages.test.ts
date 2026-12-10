@@ -53,7 +53,10 @@ describe('20 个还原报表页逐一渲染', () => {
     // 页面标题与菜单名一致（还原目录逐页对应）
     expect(root.find('h1').text()).toBe(pageMeta(key).label)
     expect(root.find('.navigation-report__metrics').exists()).toBe(true)
-    expect(wrapper.findAll('tbody tr.el-table__row').length).toBeGreaterThan(0)
+    const rows = key === 'overview'
+      ? root.findAll('table[aria-label="Top10 搜索词"] tbody tr')
+      : root.findAll('tbody tr.el-table__row')
+    expect(rows.length).toBeGreaterThan(0)
   })
 
   it('菜单 20 个链接全部可路由（key/path 一一映射）', () => {

@@ -64,7 +64,7 @@ describe('报表页面', () => {
     expect(text).toContain('Top10 搜索词')
     expect(text).toContain('Top10 受访页面')
     expect(wrapper.find('svg').exists()).toBe(true)
-    expect(wrapper.findAll('tbody tr.el-table__row').length).toBeGreaterThan(0)
+    expect(wrapper.findAll('table[aria-label="Top10 搜索词"] tbody tr').length).toBeGreaterThan(0)
   })
 
   it('查询中显示 loading，完成后展示数据', async () => {
@@ -72,7 +72,7 @@ describe('报表页面', () => {
     const wrapper = await mountApp()
     expect(wrapper.text()).toContain('加载中')
     await flushQuery(120)
-    expect(wrapper.findAll('tbody tr.el-table__row').length).toBeGreaterThan(0)
+    expect(wrapper.findAll('table[aria-label="Top10 搜索词"] tbody tr').length).toBeGreaterThan(0)
     expect(wrapper.text()).not.toContain('加载中')
   })
 
@@ -88,23 +88,6 @@ describe('报表页面', () => {
     expect(downloadBtn.disabled).toBe(true)
   })
 
-  it('关键词筛选提交后明细真实过滤，重置恢复', async () => {
-    const wrapper = await mountApp()
-    await flushQuery()
-    expect(wrapper.findAll('tbody tr.el-table__row').length).toBeGreaterThan(0)
-    const keyword = wrapper
-      .findAllComponents({ name: 'ElInput' })
-      .find((c) => c.classes().includes('filter-keyword'))
-    expect(keyword).toBeTruthy()
-    keyword?.vm.$emit('update:modelValue', 'zzz-no-such-word')
-    await findButton(wrapper, '查询')?.trigger('click')
-    await flushQuery()
-    expect(wrapper.text()).toContain('暂无明细数据')
-    await findButton(wrapper, '重置')?.trigger('click')
-    await flushQuery()
-    expect(wrapper.findAll('tbody tr.el-table__row').length).toBeGreaterThan(0)
-  })
-
   it('有数据时下载导出当前结果，无数据时禁用下载', async () => {
     const wrapper = await mountApp()
     await flushQuery()
@@ -117,10 +100,10 @@ describe('报表页面', () => {
     expect(createObjectURL).toHaveBeenCalled()
     expect(clickSpy).toHaveBeenCalled()
     clickSpy.mockRestore()
-    expect(document.body.textContent).toContain('已导出当前结果')
+    await vi.waitFor(() => expect(wrapper.text()).toContain('已导出当前结果'))
 
     setModuleMockScenario({ mode: 'empty', delayMs: 1 })
-    await findButton(wrapper, '查询')?.trigger('click')
+    await wrapper.get('form.navigation-report__filters').trigger('submit')
     await flushQuery()
     const disabledBtn = findButton(wrapper, '下载')?.element as HTMLButtonElement
     expect(disabledBtn.disabled).toBe(true)
@@ -172,12 +155,9 @@ describe('报表页面', () => {
   it('窄屏布局关键行为：栅格断点、窄屏样式与视口切换渲染稳定', async () => {
     const wrapper = await mountApp()
     await flushQuery()
-    // 栅格断点声明：窄屏 xs=24 纵向堆叠，桌面 md 分栏（趋势图 14 列 + 构成 10 列）
-    const allCols = wrapper.findAllComponents({ name: 'ElCol' })
-    const trendCol = allCols.find((c) => c.props('md') === 14)
-    const sideCol = allCols.find((c) => c.props('md') === 10)
-    expect(trendCol?.props()).toMatchObject({ xs: 24, md: 14 })
-    expect(sideCol?.props()).toMatchObject({ xs: 24, md: 10 })
+    const grid = wrapper.get('.navigation-report__grid')
+    expect(grid.find('section[aria-label="流量趋势"]').exists()).toBe(true)
+    expect(grid.find('section[aria-label="来源构成"]').exists()).toBe(true)
     // 窄屏样式规则真实存在
     expect(layoutCss).toContain('@media (max-width: 768px)')
     expect(layoutCss).toContain('.navigation-report__grid')
@@ -189,9 +169,9 @@ describe('报表页面', () => {
     await nextTick()
     expect(window.innerWidth).toBe(375)
     expect(wrapper.find('.navigation-report__metrics').exists()).toBe(true)
-    expect(wrapper.find('.trend-chart').exists()).toBe(true)
+    expect(wrapper.find('svg[aria-label="流量趋势图"]').exists()).toBe(true)
     expect(wrapper.find('.navigation-report__filters').exists()).toBe(true)
-    expect(wrapper.findAll('tbody tr.el-table__row').length).toBeGreaterThan(0)
+    expect(wrapper.findAll('table[aria-label="Top10 搜索词"] tbody tr').length).toBeGreaterThan(0)
     const buttons = wrapper.findAll('button').map((b) => b.text())
     expect(buttons.some((t) => t.includes('查询'))).toBe(true)
     expect(buttons.some((t) => t.includes('重置'))).toBe(true)

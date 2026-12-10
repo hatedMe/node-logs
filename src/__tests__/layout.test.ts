@@ -143,7 +143,7 @@ describe('顶部站点/日期上下文', () => {
     expect(useAppContext().siteId.value).toBe('5503017')
     // 重查后内容仍完整（mock 按站点种子变化但形状不变）
     expect(wrapper.text()).toContain('Top10 搜索词')
-    expect(wrapper.findAll('tbody tr.el-table__row').length).toBeGreaterThan(0)
+    expect(wrapper.findAll('table[aria-label="Top10 搜索词"] tbody tr').length).toBeGreaterThan(0)
   })
 
   it('顶部日期预设同步到报表页筛选', async () => {
@@ -172,7 +172,7 @@ describe('报表页在布局内的通用交互', () => {
     await wrapper.findAll('button').find((b) => b.text() === '重试')?.trigger('click')
     await flush()
     expect(wrapper.text()).not.toContain('模块数据加载失败')
-    expect(wrapper.findAll('tbody tr.el-table__row').length).toBeGreaterThan(0)
+    expect(wrapper.findAll('table[aria-label="Top10 搜索词"] tbody tr').length).toBeGreaterThan(0)
   })
 
   it('导出按钮触发 CSV 下载', async () => {
@@ -186,6 +186,6 @@ describe('报表页在布局内的通用交互', () => {
     expect(createObjectURL).toHaveBeenCalled()
     expect(clickSpy).toHaveBeenCalled()
     clickSpy.mockRestore()
-    expect(document.body.textContent).toContain('已导出当前结果')
+    await vi.waitFor(() => expect(wrapper.text()).toContain('已导出当前结果'))
   })
 })
