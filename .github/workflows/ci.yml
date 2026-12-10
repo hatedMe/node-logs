@@ -54,14 +54,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
+      - uses: pnpm/action-setup@v4
       - name: install
-        run: yarn install --frozen-lockfile
-      - name: sdk test
-        run: node --test src/sdk.test.js
+        run: pnpm install --frozen-lockfile
+      - name: frontend and SDK tests
+        run: pnpm test
+      - name: frontend build
+        run: pnpm run build
       - name: sdk build
         env:
           NODE_OPTIONS: --openssl-legacy-provider
-        run: yarn build
+        run: pnpm run build:sdk
 
   docker:
     runs-on: ubuntu-latest

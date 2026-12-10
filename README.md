@@ -94,15 +94,15 @@ go run ./cmd/worker
 构建 SDK：
 
 ~~~sh
-yarn install
-yarn build
-yarn test
+pnpm install --frozen-lockfile
+pnpm run build:sdk
+pnpm run test:sdk
 ~~~
 
 Node 17+ 使用 webpack 4 构建时，如果遇到 OpenSSL 错误，执行：
 
 ~~~sh
-NODE_OPTIONS=--openssl-legacy-provider yarn build
+NODE_OPTIONS=--openssl-legacy-provider pnpm run build:sdk
 ~~~
 
 页面接入示例：
@@ -226,7 +226,7 @@ worker 另在 :9090（METRICS_ADDR 可覆盖，置空禁用）暴露同一组运
 go test -count=1 ./...
 go vet ./...
 gofmt -l .
-yarn test
+pnpm test
 ~~~
 
 GitHub Actions 还会执行 PostgreSQL 迁移检查、运维脚本 smoke test 和 Docker 镜像构建。

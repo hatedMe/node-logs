@@ -9,7 +9,7 @@ import { tableCsv } from '../../utils/csv'
 import { getPresetRange, isValidRange } from '../../utils/date'
 import { downloadCsv } from '../../utils/export'
 import { OverviewRanking, OverviewSources, OverviewTrend } from './OverviewPanels'
-import './overview.css'
+import './overview.scss'
 
 type OverviewProps = Pick<ModuleFilters, 'rangePreset' | 'startDate' | 'endDate'> & { siteId: string }
 
