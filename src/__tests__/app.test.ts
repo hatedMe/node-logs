@@ -132,10 +132,8 @@ describe('报表页面', () => {
     window.dispatchEvent(new Event('hashchange'))
     await flushQuery()
     expect(wrapper.text()).toContain('/index.html（当前页）')
-    const selects = wrapper.findAllComponents({ name: 'ElSelect' })
-    await selects[selects.length - 1].vm.$emit('update:modelValue', '/price')
-    await flushQuery()
-    expect(wrapper.text()).toContain('/price（当前页）')
+    await wrapper.get<HTMLSelectElement>('[data-testid="page-picker"]').setValue('/product/list')
+    await vi.waitFor(() => expect(wrapper.text()).toContain('/product/list（当前页）'))
     expect(wrapper.text()).not.toContain('/index.html（当前页）')
   })
 
@@ -148,12 +146,21 @@ describe('报表页面', () => {
     const regionBtns = wrapper.findAll('.map-regions button')
     expect(regionBtns.length).toBeGreaterThan(0)
     const firstRegion = regionBtns[0].text()
-    await regionBtns[0].trigger('click')
-    await flushQuery(40)
-    const openDrawer = wrapper.findAllComponents({ name: 'ElDrawer' }).find((d) => d.props('modelValue') === true)
-    expect(openDrawer).toBeTruthy()
-    expect(String(openDrawer?.props('title'))).toContain(firstRegion)
-    expect(wrapper.text()).toContain('访客数(UV)')
+    const prototype = HTMLDialogElement.prototype
+    Object.defineProperty(prototype, 'showModal', { configurable: true, value(this: HTMLDialogElement) { this.open = true } })
+    Object.defineProperty(prototype, 'close', { configurable: true, value(this: HTMLDialogElement) { this.open = false } })
+    try {
+      await regionBtns[0].trigger('click')
+      await vi.waitFor(() => expect(wrapper.find('dialog[open]').exists()).toBe(true))
+      const dialog = wrapper.get('dialog[open]')
+      expect(dialog.attributes('aria-label')).toContain(firstRegion)
+      expect(dialog.text()).toContain('访客数(UV)')
+      await dialog.get('button').trigger('click')
+      await vi.waitFor(() => expect(wrapper.find('dialog[open]').exists()).toBe(false))
+    } finally {
+      Reflect.deleteProperty(prototype, 'showModal')
+      Reflect.deleteProperty(prototype, 'close')
+    }
   })
 
   it('窄屏布局关键行为：栅格断点、窄屏样式与视口切换渲染稳定', async () => {

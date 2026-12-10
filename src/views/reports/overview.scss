@@ -24,4 +24,9 @@
 .overview-react .overview-sources { padding: 0; list-style: none; }
 .overview-react .overview-sources li { display: grid; grid-template-columns: minmax(58px, auto) minmax(32px, 1fr) 52px; align-items: center; gap: 8px; margin: 12px 0; font-size: 13px; }
 .overview-react .overview-sources meter { width: 100%; }
-.overview-react .overview-sources b { text-align: right; }
+.overview-react .overview-sources b { text-align: right; overflow-wrap: anywhere; }
+.overview-react .overview-region-map { display: block; width: 100%; font-size: 13px; }
+.overview-react .map-regions { display: flex; flex-wrap: wrap; gap: 8px; }
+.overview-react :is(.overview-steps, .overview-heat, ol.flow-track) { list-style: none; margin: 0; padding: 12px; flex-wrap: wrap; }
+.overview-react .overview-heat { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 4px; }
+.overview-react .overview-heat li { padding: 8px; overflow-wrap: anywhere; }
