@@ -1,190 +1,112 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { nextTick } from 'vue'
-import { mount } from '@vue/test-utils'
-import type { VueWrapper } from '@vue/test-utils'
-import ElementPlus, { ElMessage } from 'element-plus'
-import App from '../App.vue'
+import { expect, it, vi } from 'vitest'
 import { NAVIGATION_GROUPS, NAVIGATION_ITEMS } from '../types/navigation'
-import { resetHashRoute } from '../composables/useHashRoute'
-import { resetAppContext, useAppContext } from '../composables/useAppContext'
-import { resetMockScenario, setMockScenario } from '../mocks/report'
-import { resetModuleMockScenario, setModuleMockScenario } from '../mocks/modules'
+import { setModuleMockScenario } from '../mocks/modules'
+import { advance, change, click, get, mockDialog, mountAdmin, navigate } from './admin-test-utils'
 
-const plugins = { plugins: [ElementPlus] }
+const active = '[data-testid="side-menu"] [aria-current="page"]'
+const breadcrumb = '[data-testid="breadcrumb"]'
 
-beforeEach(() => {
-  resetMockScenario()
-  resetModuleMockScenario()
-  resetAppContext()
-  resetHashRoute()
-  // 同步一次 hashchange，把可能残留的异步事件影响消除。
-  window.dispatchEvent(new Event('hashchange'))
-  setMockScenario({ delayMs: 1 })
-  setModuleMockScenario({ delayMs: 1 })
-  document.body.innerHTML = ''
+it('默认首屏是网站概况，侧栏包含所有报表及分组', async () => {
+  const app = await mountAdmin()
+  const menu = get(app, '[data-testid="side-menu"]')
+  expect([...menu.querySelectorAll('a')].map((link) => link.textContent)).toEqual(NAVIGATION_ITEMS.map(({ label }) => label))
+  expect(menu.querySelectorAll('summary')).toHaveLength(NAVIGATION_GROUPS.filter((group) => group.children.length > 1).length)
+  expect(get(app, active).textContent).toBe('网站概况')
+  expect(get(app, breadcrumb).textContent).toContain('网站概况')
+  expect(get(app, 'main h1').textContent).toBe('网站概况')
+  expect(get(app, 'main').textContent).toContain('核心指标')
 })
 
-afterEach(() => {
-  while (liveWrappers.length > 0) liveWrappers.pop()?.unmount()
-  ElMessage.closeAll()
-  resetMockScenario()
-  resetModuleMockScenario()
-  resetAppContext()
-  resetHashRoute()
-  document.body.innerHTML = ''
-  vi.unstubAllGlobals()
+it('侧边链接切页后同步哈希、面包屑和高亮', async () => {
+  const app = await mountAdmin()
+  await click(get(app, '[data-testid="side-menu"] a[href="#/source/searchword"]'))
+  await advance(10)
+  expect(window.location.hash).toBe('#/source/searchword')
+  expect(get(app, breadcrumb).textContent).toContain('来源分析 / 搜索词')
+  expect(get(app, active).textContent).toBe('搜索词')
+  get(app, '[data-testid="view-source-searchword"]')
 })
 
-async function flush(ms = 80) {
-  await new Promise((r) => setTimeout(r, ms))
-  await nextTick()
-  await nextTick()
-}
+it('外部哈希变化同步菜单和报表，未知路由回退', async () => {
+  const app = await mountAdmin()
+  await navigate('#/visit/toppage')
+  await advance()
+  expect(get(app, active).textContent).toBe('受访页面')
+  expect(get(app, breadcrumb).textContent).toContain('受访页面')
+  get(app, 'table[aria-label="受访页面明细"]')
+  await navigate('#/no-such-page')
+  expect(get(app, active).textContent).toBe('网站概况')
+  get(app, '[data-testid="view-overview"]')
+})
 
-const liveWrappers: VueWrapper[] = []
-
-async function mountApp() {
-  const wrapper = mount(App, { global: plugins })
-  liveWrappers.push(wrapper as unknown as VueWrapper)
-  await nextTick()
-  return wrapper
-}
-
-function crumbsText(wrapper: { find: (s: string) => { text: () => string } }): string {
-  return wrapper.find('[data-testid="breadcrumb"]').text()
-}
-
-function sideItem(wrapper: VueWrapper, label: string) {
-  return wrapper.findAll('.side-menu .el-menu-item').find((i) => i.text().includes(label))
-}
-
-describe('统一布局与路由同步', () => {
-  it('默认首屏为网站概况页，侧边栏展示 20 个报表菜单', async () => {
-    const wrapper = await mountApp()
-    await flush()
-    const items = wrapper.findAll('.side-menu .el-menu-item')
-    expect(items).toHaveLength(NAVIGATION_ITEMS.length)
-    for (const item of NAVIGATION_ITEMS) {
-      expect(items.map((i) => i.text())).toContain(item.label)
-    }
-    // 多子项菜单折叠为菜单组标题
-    expect(wrapper.findAll('.side-menu .el-sub-menu__title')).toHaveLength(
-      NAVIGATION_GROUPS.filter((g) => g.children.length > 1).length
-    )
-    expect(crumbsText(wrapper)).toContain('网站概况')
-    expect(wrapper.find('[data-testid="view-overview"]').exists()).toBe(true)
-    expect(wrapper.text()).toContain('核心指标')
-    expect(wrapper.find('.side-menu .el-menu-item.is-active').text()).toContain('网站概况')
-  })
-
-  it('点击侧边菜单切换页面，路由/面包屑/高亮同步', async () => {
-    const wrapper = await mountApp()
-    await flush()
-    await sideItem(wrapper, '搜索词')?.trigger('click')
-    await flush()
-    expect(window.location.hash).toBe('#/source/searchword')
-    expect(crumbsText(wrapper)).toContain('来源分析')
-    expect(crumbsText(wrapper)).toContain('搜索词')
-    expect(wrapper.find('.side-menu .el-menu-item.is-active').text()).toContain('搜索词')
-    expect(wrapper.find('[data-testid="view-source-searchword"]').exists()).toBe(true)
-  })
-
-  it('浏览器 hash 变化同步回菜单与页面', async () => {
-    const wrapper = await mountApp()
-    await flush()
-    window.location.hash = '#/visit/toppage'
-    window.dispatchEvent(new Event('hashchange'))
-    await flush()
-    expect(wrapper.find('.side-menu .el-menu-item.is-active').text()).toContain('受访页面')
-    expect(crumbsText(wrapper)).toContain('受访页面')
-    expect(wrapper.find('[data-testid="view-visit-toppage"]').exists()).toBe(true)
-    expect(wrapper.text()).toContain('受访页面明细')
-  })
-
-  it('未知路由回退到网站概况页', async () => {
-    const wrapper = await mountApp()
-    await flush()
-    window.location.hash = '#/no-such-page'
-    window.dispatchEvent(new Event('hashchange'))
-    await flush()
-    expect(wrapper.find('[data-testid="view-overview"]').exists()).toBe(true)
-    expect(wrapper.find('.side-menu .el-menu-item.is-active').text()).toContain('网站概况')
-  })
-
-  it('窄屏抽屉菜单可打开并导航，导航后自动关闭', async () => {
-    const wrapper = await mountApp()
-    await flush()
-    // 平时抽屉不渲染（v-if，避免干扰报表抽屉测试）
-    expect(wrapper.find('[data-testid="drawer-menu"]').exists()).toBe(false)
-    await wrapper.find('[data-testid="menu-toggle"]').trigger('click')
-    await flush(60)
-    const drawerItems = wrapper.findAll('[data-testid="drawer-menu"] .el-menu-item')
-    expect(drawerItems).toHaveLength(NAVIGATION_ITEMS.length)
-    await drawerItems.find((el) => el.text().includes('转化概况'))?.trigger('click')
-    await flush()
+it('移动菜单打开后可导航，选择链接会关闭抽屉', async () => {
+  const app = await mountAdmin()
+  const restore = mockDialog()
+  try {
+    expect(app.querySelector('dialog[open]')).toBeNull()
+    const toggle = get(app, '[data-testid="menu-toggle"]')
+    await click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    const menu = get(app, 'dialog[open] [data-testid="drawer-menu"]')
+    expect(menu.querySelectorAll('a')).toHaveLength(NAVIGATION_ITEMS.length)
+    await click(get(menu, 'a[href="#/trans/overview"]'))
+    await advance(10)
+    await advance()
     expect(window.location.hash).toBe('#/trans/overview')
-    expect(wrapper.find('[data-testid="view-conversion-overview"]').exists()).toBe(true)
-    expect(wrapper.text()).toContain('转化漏斗')
-    expect(wrapper.find('[data-testid="drawer-menu"]').exists()).toBe(false)
-  })
+    expect(get(app, 'main').textContent).toContain('转化漏斗')
+    expect(app.querySelector('dialog[open]')).toBeNull()
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  } finally { restore() }
 })
 
-describe('顶部站点/日期上下文', () => {
-  it('站点切换写入全局上下文，报表页自动重查', async () => {
-    const wrapper = await mountApp()
-    await flush()
-    expect(wrapper.text()).toContain('网站概况')
-
-    const siteSelect = wrapper.findAllComponents({ name: 'ElSelect' })[0]
-    expect(siteSelect.exists()).toBe(true)
-    siteSelect.vm.$emit('update:modelValue', '5503017')
-    await flush()
-    expect(useAppContext().siteId.value).toBe('5503017')
-    // 重查后内容仍完整（mock 按站点种子变化但形状不变）
-    expect(wrapper.text()).toContain('Top10 搜索词')
-    expect(wrapper.findAll('table[aria-label="Top10 搜索词"] tbody tr').length).toBeGreaterThan(0)
-  })
-
-  it('顶部日期预设同步到报表页筛选', async () => {
-    const wrapper = await mountApp()
-    await flush()
-    window.location.hash = '#/source/searchword'
-    window.dispatchEvent(new Event('hashchange'))
-    await flush()
-    const presetSelect = wrapper.findAllComponents({ name: 'ElSelect' })[1]
-    presetSelect.vm.$emit('update:modelValue', 'last30')
-    await flush()
-    expect(useAppContext().rangePreset.value).toBe('last30')
-    const selected = wrapper.get('[data-testid="view-source-searchword"] [aria-label="时间"] button[aria-pressed="true"]')
-    expect(selected.text()).toBe('最近 30 天')
-    expect(wrapper.text()).toContain('搜索词明细')
-  })
+it('顶部切换站点自动重新查询概况', async () => {
+  const app = await mountAdmin()
+  await advance()
+  const metric = () => get(app, '.navigation-report__metrics article strong').textContent
+  const before = metric()
+  const select = get<HTMLSelectElement>(app, '[data-testid="site-select"]')
+  await change(select, '5503017')
+  await advance()
+  expect(select.value).toBe('5503017')
+  expect(metric()).not.toBe(before)
+  get(app, 'table[aria-label="Top10 搜索词"] tbody tr')
 })
 
-describe('报表页在布局内的通用交互', () => {
-  it('错误重试：失败显示重试入口，恢复后展示数据', async () => {
-    setModuleMockScenario({ mode: 'error', delayMs: 1 })
-    const wrapper = await mountApp()
-    await flush()
-    expect(wrapper.text()).toContain('模块数据加载失败')
-    setModuleMockScenario({ mode: 'ok', delayMs: 1 })
-    await wrapper.findAll('button').find((b) => b.text() === '重试')?.trigger('click')
-    await flush()
-    expect(wrapper.text()).not.toContain('模块数据加载失败')
-    expect(wrapper.findAll('table[aria-label="Top10 搜索词"] tbody tr').length).toBeGreaterThan(0)
-  })
+it('顶部日期预设同步到报表筛选', async () => {
+  const app = await mountAdmin('#/source/searchword')
+  await change(get<HTMLSelectElement>(app, '[data-testid="date-preset"]'), 'last30')
+  await advance()
+  expect(get(app, 'main [aria-label="时间"] button[aria-pressed="true"]').textContent).toBe('最近 30 天')
+  get(app, 'table[aria-label="搜索词明细"]')
+})
 
-  it('导出按钮触发 CSV 下载', async () => {
-    const wrapper = await mountApp()
-    await flush()
-    const createObjectURL = vi.fn(() => 'blob:mock')
-    const revokeObjectURL = vi.fn()
-    vi.stubGlobal('URL', { ...URL, createObjectURL, revokeObjectURL })
-    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
-    await wrapper.findAll('button').find((b) => b.text().includes('导出'))?.trigger('click')
-    expect(createObjectURL).toHaveBeenCalled()
-    expect(clickSpy).toHaveBeenCalled()
-    clickSpy.mockRestore()
-    await vi.waitFor(() => expect(wrapper.text()).toContain('已导出当前结果'))
+it('错误后重试可恢复明细', async () => {
+  setModuleMockScenario({ mode: 'error' })
+  const app = await mountAdmin()
+  await advance()
+  const page = get(app, 'main')
+  expect(get(page, '[role="alert"]').textContent).toContain('模块数据加载失败')
+  setModuleMockScenario({ mode: 'ok' })
+  await click(get(page, '[data-testid="retry-btn"]'))
+  await advance()
+  expect(page.querySelector('[role="alert"]')).toBeNull()
+  get(page, 'table[aria-label="Top10 搜索词"] tbody tr')
+})
+
+it('筛选栏导出按钮触发下载', async () => {
+  const app = await mountAdmin()
+  await advance()
+  const createObjectURL = vi.fn(() => 'blob:mock')
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = createObjectURL
+    static revokeObjectURL() {}
   })
+  const anchor = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  const button = [...app.querySelectorAll<HTMLButtonElement>('form button')].find((item) => item.textContent === '导出')
+  expect(button).toBeDefined()
+  if (!button) return
+  await click(button)
+  expect(createObjectURL).toHaveBeenCalled()
+  expect(anchor).toHaveBeenCalled()
+  expect(get(app, 'main').textContent).toContain('已导出当前结果')
 })

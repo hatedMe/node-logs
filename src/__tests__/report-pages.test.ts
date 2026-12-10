@@ -1,60 +1,18 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { nextTick } from 'vue'
-import { mount } from '@vue/test-utils'
-import type { VueWrapper } from '@vue/test-utils'
-import ElementPlus, { ElMessage } from 'element-plus'
-import App from '../App.vue'
+import { describe, expect, it } from 'vitest'
 import { NAVIGATION_ITEMS, PAGE_KEYS, hashForPage, pageMeta } from '../types/navigation'
 import type { ModuleQueryContext } from '../types/modules'
 import { genPageClick, genPageFlow, genReportPage } from '../mocks/reports'
 import { resetModuleMockScenario, setModuleMockScenario } from '../mocks/modules'
-import { resetHashRoute } from '../composables/useHashRoute'
-import { resetAppContext } from '../composables/useAppContext'
-
-const plugins = { plugins: [ElementPlus] }
-
-beforeEach(() => {
-  resetModuleMockScenario()
-  resetAppContext()
-  resetHashRoute()
-  window.dispatchEvent(new Event('hashchange'))
-  setModuleMockScenario({ delayMs: 1 })
-  document.body.innerHTML = ''
-})
-
-afterEach(() => {
-  while (liveWrappers.length > 0) liveWrappers.pop()?.unmount()
-  ElMessage.closeAll()
-  resetModuleMockScenario()
-  resetAppContext()
-  resetHashRoute()
-  document.body.innerHTML = ''
-})
-
-const liveWrappers: VueWrapper[] = []
-
-async function mountAt(hash: string) {
-  window.location.hash = hash
-  window.dispatchEvent(new Event('hashchange'))
-  const wrapper = mount(App, { global: plugins })
-  liveWrappers.push(wrapper as unknown as VueWrapper)
-  await nextTick()
-  await new Promise((r) => setTimeout(r, 60))
-  await nextTick()
-  await nextTick()
-  return wrapper
-}
+import { advance, get, mountAdmin } from './admin-test-utils'
 
 describe('20 个还原报表页逐一渲染', () => {
   it.each(PAGE_KEYS)('%s：菜单标题、指标条与明细表齐备', async (key) => {
-    const wrapper = await mountAt(hashForPage(key))
-    const root = wrapper.find(`[data-testid="view-${key}"]`)
-    expect(root.exists()).toBe(true)
-    // 页面标题与菜单名一致（还原目录逐页对应）
-    expect(root.find('h1').text()).toBe(pageMeta(key).label)
-    expect(root.find('.navigation-report__metrics').exists()).toBe(true)
-    const rows = root.findAll('table:not([aria-label="流量趋势数据"]) tbody tr')
-    expect(rows.length).toBeGreaterThan(0)
+    const app = await mountAdmin(hashForPage(key))
+    await advance()
+    const root = get(app, `main[data-react-report="${key}"] [data-testid="view-${key}"]`)
+    expect(get(root, 'h1').textContent).toBe(pageMeta(key).label)
+    get(root, '.navigation-report__metrics article')
+    get(root, 'table:not([aria-label="流量趋势数据"]) tbody tr')
   })
 
   it('菜单 20 个链接全部可路由（key/path 一一映射）', () => {

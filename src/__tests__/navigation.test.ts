@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import { nextTick } from 'vue'
+import { describe, expect, it } from 'vitest'
+import { advance, click, get, mountAdmin, navigate } from './admin-test-utils'
 import {
   DEFAULT_PAGE_KEY,
   NAVIGATION_GROUPS,
@@ -8,11 +8,6 @@ import {
   hashForPage,
   pageKeyFromHash
 } from '../types/navigation'
-import { resetHashRoute, useHashRoute } from '../composables/useHashRoute'
-
-afterEach(() => {
-  resetHashRoute()
-})
 
 describe('菜单定义', () => {
   it('覆盖百度统计演示站目录：6 个菜单组、20 个报表页', () => {
@@ -93,19 +88,17 @@ describe('哈希解析', () => {
 })
 
 describe('路由状态同步', () => {
-  it('navigate 更新状态并写入 hash', async () => {
-    const { route, navigate } = useHashRoute()
-    navigate('source-searchword')
-    await nextTick()
-    expect(route.value).toBe('source-searchword')
-    expect(window.location.hash).toBe('#/source/searchword')
+  it('导航更新页面并写入 hash', async () => {
+    const app = await mountAdmin()
+    await click(get(app, '.global-nav a[href="#/trend/latest"]'))
+    await advance(10)
+    expect(window.location.hash).toBe('#/trend/latest')
+    expect(get(app, 'main h1').textContent).toBe('实时访客')
   })
 
-  it('浏览器 hash 变化（回退/前进）同步回菜单状态', async () => {
-    const { route } = useHashRoute()
-    window.location.hash = '#/visit/toppage'
-    window.dispatchEvent(new Event('hashchange'))
-    await nextTick()
-    expect(route.value).toBe('visit-toppage')
+  it('浏览器 hash 变化同步回菜单状态', async () => {
+    const app = await mountAdmin()
+    await navigate('#/visit/toppage')
+    expect(get(app, '[data-testid="side-menu"] [aria-current="page"]').getAttribute('href')).toBe('#/visit/toppage')
   })
 })
