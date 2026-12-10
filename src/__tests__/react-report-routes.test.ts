@@ -12,7 +12,7 @@ afterEach(() => {
   resetHashRoute()
 })
 
-it.each(NAVIGATION_ITEMS.filter(({ key }) => key.startsWith('traffic-')))('$label 保持原路由并使用 React 渲染', ({ key, label }) => {
+it.each(NAVIGATION_ITEMS.filter(({ key }) => /^(traffic|source|conversion)-/.test(key)))('$label 保持原路由并使用 React 渲染', ({ key, label }) => {
   window.location.hash = hashForPage(key)
   window.dispatchEvent(new Event('hashchange'))
   wrapper = mount(App, { global: { plugins: [ElementPlus] } })

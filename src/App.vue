@@ -5,13 +5,9 @@ import type { ReportPageKey } from './types/navigation'
 import { useHashRoute } from './composables/useHashRoute'
 import AppLayout from './components/layout/AppLayout.vue'
 import OverviewIndexView from './views/reports/OverviewIndexView.vue'
+import { ConversionOverviewPage, ConversionPathPage, SourceAllPage, SourceEnginePage, SourceInnerPage, SourceLinkPage, SourceSearchWordPage } from './views/reports/SourceConversionPages'
 import ReactReportHost from './views/reports/ReactReportHost.vue'
 import { TrafficLatestPage, TrafficTimePage } from './views/reports/TrafficPages'
-import SourceAllView from './views/reports/SourceAllView.vue'
-import SourceEngineView from './views/reports/SourceEngineView.vue'
-import SourceSearchWordView from './views/reports/SourceSearchWordView.vue'
-import SourceLinkView from './views/reports/SourceLinkView.vue'
-import SourceInnerView from './views/reports/SourceInnerView.vue'
 import VisitTopPageView from './views/reports/VisitTopPageView.vue'
 import VisitLandingPageView from './views/reports/VisitLandingPageView.vue'
 import VisitTopDomainView from './views/reports/VisitTopDomainView.vue'
@@ -19,8 +15,6 @@ import VisitPageClickView from './views/reports/VisitPageClickView.vue'
 import VisitFlowView from './views/reports/VisitFlowView.vue'
 import VisitEventTrackView from './views/reports/VisitEventTrackView.vue'
 import VisitSubdirView from './views/reports/VisitSubdirView.vue'
-import ConversionOverviewView from './views/reports/ConversionOverviewView.vue'
-import ConversionPathView from './views/reports/ConversionPathView.vue'
 import VisitorDistrictView from './views/reports/VisitorDistrictView.vue'
 import VisitorClientView from './views/reports/VisitorClientView.vue'
 import VisitorTypeView from './views/reports/VisitorTypeView.vue'
@@ -30,11 +24,11 @@ const VIEW_MAP: Record<ReportPageKey, Component> = {
   overview: OverviewIndexView,
   'traffic-latest': ReactReportHost,
   'traffic-time': ReactReportHost,
-  'source-all': SourceAllView,
-  'source-engine': SourceEngineView,
-  'source-searchword': SourceSearchWordView,
-  'source-link': SourceLinkView,
-  'source-inner': SourceInnerView,
+  'source-all': ReactReportHost,
+  'source-engine': ReactReportHost,
+  'source-searchword': ReactReportHost,
+  'source-link': ReactReportHost,
+  'source-inner': ReactReportHost,
   'visit-toppage': VisitTopPageView,
   'visit-landingpage': VisitLandingPageView,
   'visit-topdomain': VisitTopDomainView,
@@ -42,8 +36,8 @@ const VIEW_MAP: Record<ReportPageKey, Component> = {
   'visit-flow': VisitFlowView,
   'visit-event-track': VisitEventTrackView,
   'visit-subdir': VisitSubdirView,
-  'conversion-overview': ConversionOverviewView,
-  'conversion-path': ConversionPathView,
+  'conversion-overview': ReactReportHost,
+  'conversion-path': ReactReportHost,
   'visitor-district': VisitorDistrictView,
   'visitor-client': VisitorClientView,
   'visitor-type': VisitorTypeView
@@ -51,7 +45,18 @@ const VIEW_MAP: Record<ReportPageKey, Component> = {
 
 const { route, navigate } = useHashRoute()
 const activeView = computed(() => VIEW_MAP[route.value])
-const reactPage = computed(() => route.value === 'traffic-latest' ? TrafficLatestPage : route.value === 'traffic-time' ? TrafficTimePage : undefined)
+const reactPages: Partial<Record<ReportPageKey, typeof TrafficLatestPage>> = {
+  'traffic-latest': TrafficLatestPage,
+  'traffic-time': TrafficTimePage,
+  "conversion-overview": ConversionOverviewPage,
+  "conversion-path": ConversionPathPage,
+  "source-all": SourceAllPage,
+  "source-engine": SourceEnginePage,
+  "source-inner": SourceInnerPage,
+  "source-link": SourceLinkPage,
+  "source-searchword": SourceSearchWordPage,
+}
+const reactPage = computed(() => reactPages[route.value])
 </script>
 
 <template>

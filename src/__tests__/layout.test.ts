@@ -4,7 +4,6 @@ import { mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import ElementPlus, { ElMessage } from 'element-plus'
 import App from '../App.vue'
-import ReportFilterStrip from '../components/report/ReportFilterStrip.vue'
 import { NAVIGATION_GROUPS, NAVIGATION_ITEMS } from '../types/navigation'
 import { resetHashRoute } from '../composables/useHashRoute'
 import { resetAppContext, useAppContext } from '../composables/useAppContext'
@@ -156,8 +155,8 @@ describe('顶部站点/日期上下文', () => {
     presetSelect.vm.$emit('update:modelValue', 'last30')
     await flush()
     expect(useAppContext().rangePreset.value).toBe('last30')
-    const filterStrip = wrapper.findComponent(ReportFilterStrip)
-    expect(filterStrip.props('filters').rangePreset).toBe('last30')
+    const selected = wrapper.get('[data-testid="view-source-searchword"] [aria-label="时间"] button[aria-pressed="true"]')
+    expect(selected.text()).toBe('最近 30 天')
     expect(wrapper.text()).toContain('搜索词明细')
   })
 })

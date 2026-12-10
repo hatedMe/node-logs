@@ -69,13 +69,13 @@ export function OverviewTrend({ points, metrics = ['pv', 'uv', 'ip'], title = '�
   </section>
 }
 
-export function OverviewSources({ items, title = '来源构成' }: { items: RankItem[]; title?: string }) {
+export function OverviewSources({ items, title = '来源构成', showValue = false }: { items: RankItem[]; title?: string; showValue?: boolean }) {
   return <section className="el-card overview-panel-card" aria-label={title}>
     <h2 className="el-card__header">{title}</h2>
     <div className="el-card__body">
       {items.length === 0 ? <p>暂无构成数据</p> : <ul className="overview-sources">
         {items.map((item) => <li key={item.name}>
-          <span>{item.name}</span><meter min={0} max={100} value={item.share} aria-label={`${item.name}占比`} /><b>{item.share}%</b>
+          <span>{item.name}</span><meter min={0} max={100} value={item.share} aria-label={`${item.name}占比`} /><b>{showValue ? item.display : `${item.share}%`}</b>
         </li>)}
       </ul>}
     </div>
