@@ -7,11 +7,15 @@ on:
 jobs:
   go:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: "1.26"
+          cache-dependency-path: backend/go.sum
       - name: gofmt
         run: test -z "$(gofmt -l .)"
       - name: vet
@@ -25,6 +29,9 @@ jobs:
 
   migrate:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
     services:
       postgres:
         image: postgres:16-alpine
@@ -42,12 +49,13 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.26"
+          cache-dependency-path: backend/go.sum
       - name: migration check
         env:
           TEST_DATABASE_URL: postgres://app:appsecret@127.0.0.1:5432/nodelogs_test?sslmode=disable
         run: go test -count=1 ./internal/store/ -run 'TestMigrate|TestMigration|TestUsersUsernameUnique|TestPurgeRawEvents'
 
-  sdk:
+  javascript:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -58,17 +66,15 @@ jobs:
       - name: install
         run: pnpm install --frozen-lockfile
       - name: frontend and SDK tests
-        run: pnpm test
+        run: pnpm test:frontend && pnpm test:sdk
       - name: frontend build
-        run: pnpm run build
+        run: pnpm build:frontend
       - name: sdk build
-        env:
-          NODE_OPTIONS: --openssl-legacy-provider
-        run: pnpm run build:sdk
+        run: pnpm build:sdk
 
   docker:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: build image
-        run: docker build .
+        run: docker build -f backend/Dockerfile .

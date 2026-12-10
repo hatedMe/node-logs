@@ -1,8 +1,12 @@
 .git
 .superpowers
 node_modules
+**/node_modules
 dist
-server
-src
+**/dist
+backend/bin
+legacy
+frontend
+sdk
 *.md
 .env

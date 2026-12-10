@@ -10,12 +10,12 @@ import (
 )
 
 // TestSDKGeneratedQueryAccepted 端到端：Node SDK 真实输出的查询串必须被 Go 采集器接受。
-// 固件 testdata/sdk_query.txt 由 src/index.js 在模拟浏览器环境下生成（见生成命令注释），
+// 固件 testdata/sdk_query.txt 由 sdk/src/index.js 在模拟浏览器环境下生成（见生成命令注释），
 // 保证"旧版 SDK 无需改参数即可上报"的验收标准。
 //
 // 生成固件：
 //
-//	node -e "global.window={location:{host:'example.com',pathname:'/home',search:'?a=1',origin:'https://example.com'},screen:{width:1920,height:1080},navigator:{language:'zh-CN'},localStorage:{getItem:()=>null,setItem:()=>{}},sessionStorage:{getItem:()=>null,setItem:()=>{}}};const sdk=require('./src/index.js');console.log(sdk.__test__.serialize(sdk.__test__.buildParams()))" > internal/collector/testdata/sdk_query.txt
+//	node -e "global.window={location:{host:'example.com',pathname:'/home',search:'?a=1',origin:'https://example.com'},screen:{width:1920,height:1080},navigator:{language:'zh-CN'},localStorage:{getItem:()=>null,setItem:()=>{}},sessionStorage:{getItem:()=>null,setItem:()=>{}}};const sdk=require('./sdk/src/index.js');console.log(sdk.__test__.serialize(sdk.__test__.buildParams()))" > backend/internal/collector/testdata/sdk_query.txt
 func TestSDKGeneratedQueryAccepted(t *testing.T) {
 	raw, err := os.ReadFile("testdata/sdk_query.txt")
 	if err != nil {

@@ -1,0 +1,19 @@
+{
+  "name": "@node-logs/sdk",
+  "version": "1.0.0",
+  "private": true,
+  "description": "node-logs 浏览器埋点 SDK",
+  "scripts": {
+    "build": "node --openssl-legacy-provider ./node_modules/webpack/bin/webpack.js --config webpack.prod.config.js",
+    "test": "node --test tests/sdk.test.js"
+  },
+  "devDependencies": {
+    "babel-core": "^6.26.3",
+    "babel-loader": "^7.1.5",
+    "babel-preset-env": "^1.7.0",
+    "babel-preset-es2015": "^6.18.0",
+    "babel-preset-stage-0": "^6.24.1",
+    "webpack": "^4.23.1",
+    "webpack-cli": "^3.1.2"
+  }
+}

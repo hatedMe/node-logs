@@ -2,6 +2,33 @@
 
 一个面向网站和移动端的 PV/UV 统计服务。当前主链路使用 Go 实现：采集请求由 HTTP 服务快速写入 Redis Stream，后台 worker 批量消费并将原始事件与日聚合指标写入 PostgreSQL，报表 API 只读聚合表。
 
+## 目录与开发命令
+
+~~~text
+frontend/             管理前端（React 主入口，保留 Vue 组件与测试）
+backend/              Go 模块（cmd/server、cmd/worker、internal、migrations、scripts）
+sdk/                  浏览器埋点 SDK（src、tests、examples）
+legacy/node-server/   旧 Node.js 服务，独立安装依赖
+deploy/               PostgreSQL、Redis 部署配置
+docs/                 设计与运维文档
+~~~
+
+使用 Node.js 24、pnpm 10.32.1 和 Go 1.26。根目录通过 pnpm 工作区管理前端与 SDK，Go 依赖仍由 Go 管理。所有下列命令均在仓库根目录执行：
+
+~~~sh
+pnpm install --frozen-lockfile
+pnpm infra:up         # 准备好 .env 后，启动 PostgreSQL、Redis
+pnpm dev              # 管理前端，端口 5173
+pnpm dev:backend      # Go HTTP 服务，另开终端
+pnpm dev:worker       # Go worker，另开终端
+pnpm build            # 依次构建前端、SDK 和 Go 双二进制
+pnpm test             # 依次执行前端、SDK 和 Go 测试
+~~~
+
+可分别使用 `build:frontend`、`build:sdk`、`build:backend` 和 `test:frontend`、`test:sdk`、`test:backend`。产物分别位于 `frontend/dist/`、`sdk/dist/`、`backend/bin/`，互不覆盖。`pnpm preview` 预览前端构建结果，`pnpm lint:backend` 执行 Go vet。`pnpm infra:down` 停止 PostgreSQL、Redis。
+
+管理前端当前使用模拟报表数据，目录拆分不包含真实 API 接入。旧 Node 服务的安装和启动方式见 [旧服务说明](legacy/node-server/README.md)。
+
 ## 当前能力
 
 - 页面浏览量 PV
@@ -78,15 +105,15 @@ curl -s http://127.0.0.1:8080/healthz
 curl -s http://127.0.0.1:8080/readyz
 ~~~
 
-数据库表由 server/worker 启动时自动迁移，deploy/postgres/init.sql 只负责首次创建数据卷时设置 PostgreSQL 时区为 UTC。
+数据库表由 Go server/worker 启动时自动迁移，deploy/postgres/init.sql 只负责首次创建数据卷时设置 PostgreSQL 时区为 UTC。
 
 ### 本地运行 Go 服务
 
 需要 Go 1.26、PostgreSQL 16 和 Redis 7。设置 DATABASE_URL、JWT_SECRET、IP_SALT 和 REDIS_ADDR 后，在两个终端分别运行：
 
 ~~~sh
-go run ./cmd/server
-go run ./cmd/worker
+pnpm dev:backend
+pnpm dev:worker
 ~~~
 
 ## 浏览器 SDK
@@ -99,16 +126,12 @@ pnpm run build:sdk
 pnpm run test:sdk
 ~~~
 
-Node 17+ 使用 webpack 4 构建时，如果遇到 OpenSSL 错误，执行：
-
-~~~sh
-NODE_OPTIONS=--openssl-legacy-provider pnpm run build:sdk
-~~~
+SDK 的构建命令已为 webpack 4 添加 Node.js OpenSSL 兼容参数，Windows 和 Linux 使用相同命令。
 
 页面接入示例：
 
 ~~~html
-<script src="/dist/index.js"></script>
+<script src="/sdk/dist/index.js"></script>
 <script>
   siteH5.configure({
     pvid: '800800',
@@ -223,10 +246,10 @@ worker 另在 :9090（METRICS_ADDR 可覆盖，置空禁用）暴露同一组运
 ## 开发与验证
 
 ~~~sh
-go test -count=1 ./...
-go vet ./...
-gofmt -l .
 pnpm test
+pnpm lint:backend
+gofmt -l backend
+pnpm build
 ~~~
 
 GitHub Actions 还会执行 PostgreSQL 迁移检查、运维脚本 smoke test 和 Docker 镜像构建。
@@ -235,7 +258,7 @@ GitHub Actions 还会执行 PostgreSQL 迁移检查、运维脚本 smoke test �
 
 - [迁移与切流运行手册](docs/migration-runbook.md)
 - [Go 迁移计划](docs/superpowers/plans/2026-11-12-golang-migration.md)
-- [数据库迁移脚本](migrations/)
+- [数据库迁移脚本](backend/migrations/)
 
-Node.js 旧服务目录 server/ 暂保留用于迁移期间的回滚和协议兼容；新部署、开发和报表链路以 Go 服务为准。
+Node.js 旧服务目录 legacy/node-server/ 暂保留用于迁移期间的回滚和协议兼容；新部署、开发和报表链路以 Go 服务为准。
 

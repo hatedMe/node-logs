@@ -31,7 +31,9 @@ services:
       retries: 10
 
   server:
-    build: .
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
     command: ["server"]
     env_file:
       - .env
@@ -53,7 +55,9 @@ services:
       retries: 5
 
   worker:
-    build: .
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
     command: ["worker"]
     env_file:
       - .env

@@ -1,10 +1,10 @@
 'use strict';
 // SDK 行为测试：零依赖，使用 Node 内置测试运行器。
-// 运行：node --test src/sdk.test.js
+// 在仓库根目录运行：pnpm test:sdk
 const { describe, it, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 
-const SDK_PATH = './index.js';
+const SDK_PATH = '../src/index.js';
 
 // 构造最小浏览器环境 mock。
 function createWindow() {

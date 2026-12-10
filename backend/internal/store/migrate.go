@@ -9,7 +9,7 @@ import (
 	nodelogsMigrations "github.com/hatedMe/node-logs/migrations"
 )
 
-// migrationsFS 内嵌仓库根目录的 migrations/*.sql。
+// migrationsFS 内嵌 backend/migrations/*.sql。
 var migrationsFS = nodelogsMigrations.FS
 
 // migrationsLockKey 是迁移互斥的 PostgreSQL 咨询锁键（hashtextextended('node-logs:migrations')）。

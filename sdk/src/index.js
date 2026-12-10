@@ -1,6 +1,6 @@
 // 浏览器埋点 SDK：兼容 Go 采集器 /pingd/front/web（旧参数名不变）。
 // 用法：
-//   <script src="/dist/index.js"></script>
+//   <script src="/sdk/dist/index.js"></script>
 //   <script>siteH5.configure({ pvid: '800800' }); siteH5.pgv();</script>
 (function (global) {
 	var DEFAULT_PATH = '/pingd/front/web';
