@@ -1,0 +1,27 @@
+.react-admin {
+  --el-border-color: #d3d9e6;
+  --el-border-color-lighter: #e2e6f0;
+  --el-text-color-secondary: #545b66;
+  --el-box-shadow: 0 4px 16px #17294c30;
+  &, * { box-sizing: border-box; }
+  .app-topbar { flex-wrap: wrap; gap: 8px 22px; padding-block: 8px; }
+  .topbar-context { flex-wrap: wrap; min-width: 0; }
+  .global-nav__item { min-height: 36px; }
+  .demo-banner { padding: 0 44px 0 12px; }
+  .demo-banner button { position: absolute; right: 12px; border: 0; background: transparent; color: inherit; cursor: pointer; }
+  &:not(:has(.demo-banner)) {
+    .app-topbar, .sidebar-brand { top: 0; margin-top: 0; }
+    .app-sidebar { top: 64px; }
+  }
+  .side-menu {
+    :is(a, summary) { padding: 10px 14px 10px 28px; font-size: 14px; cursor: pointer; }
+    a[aria-current='page'] { background: #ebf2ff; color: #0054e6; }
+  }
+  .admin-menu-dialog { position: fixed; inset: 0 auto 0 0; margin: 0; width: min(240px, 90vw); height: 100%; max-height: 100%; border: 0; overflow: auto; }
+  .overview-panel-card { background: #fff; }
+  .el-card__body { padding: 18px; }
+  .app-crumbs { display: block; font-size: 12px; color: #545b66; }
+}
+@media (max-width: 900px) {
+  .react-admin .app-topbar { position: relative; top: 0; }
+}

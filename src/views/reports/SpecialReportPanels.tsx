@@ -10,10 +10,37 @@ export function PagePicker({ selected, onChange, options }: { selected: string; 
 }
 
 export function HeatPanel({ cells }: { cells: HeatCell[] }) {
+  const [selection, setSelection] = React.useState<{ cell: HeatCell; trigger: HTMLButtonElement }>()
+  const detail = selection && cells.includes(selection.cell) ? selection : undefined
+  const dialog = React.useRef<HTMLDialogElement>(null)
+
+  React.useLayoutEffect(() => {
+    const element = dialog.current
+    if (!element || !detail) return
+    element.showModal()
+    return () => { if (element.open) element.close() }
+  }, [detail])
+
+  function close() {
+    dialog.current?.close()
+    detail?.trigger.focus()
+    setSelection(undefined)
+  }
+
   return <section className="el-card overview-panel-card" aria-label="页面点击热区">
     <h2 className="el-card__header">页面点击热区</h2>
-    {cells.length ? <ul className="overview-heat">{cells.map((cell) => <li key={cell.label}
-      style={{ backgroundColor: `rgba(26,110,255,${cell.intensity * 0.4})` }}><span>{cell.label}</span> <b>{cell.value}</b></li>)}</ul> : <p>暂无点击数据</p>}
+    {cells.length ? <ul className="overview-heat">{cells.map((cell) => <li key={cell.label}>
+      <button type="button" style={{ backgroundColor: `rgba(26,110,255,${cell.intensity * 0.4})` }}
+        onClick={(event) => setSelection({ cell, trigger: event.currentTarget })}>
+        <span>{cell.label}</span> <b>{cell.display}</b>
+      </button>
+    </li>)}</ul> : <p>暂无点击数据</p>}
+    {detail && <dialog ref={dialog} aria-label={`${detail.cell.label} 点击明细`} onCancel={(event) => { event.preventDefault(); close() }}>
+      <h3>{detail.cell.label} 点击明细</h3>
+      <dl><dt>区域</dt><dd>{detail.cell.label}</dd><dt>点击次数</dt><dd>{detail.cell.display}</dd>
+        <dt>点击强度</dt><dd>{(detail.cell.intensity * 100).toFixed(1)}%</dd></dl>
+      <button type="button" onClick={close}>关闭</button>
+    </dialog>}
   </section>
 }
 
@@ -75,6 +102,7 @@ export function StepsPanel({ title, steps, flow = false }: { title: string; step
     <div className="el-card__body">{steps.length ? <ol className={flow ? 'flow-track' : 'overview-steps'}>
       {steps.map((step) => <li className={flow ? 'flow-node' : 'funnel-step'} key={step.label}>
         <b>{step.label}</b> <span>{step.display}{flow ? ' 人' : ''}</span> <small>{step.rate}</small>
+        {!flow && <div className="funnel-bar" aria-hidden="true" style={{ width: `${Math.min(100, step.value / (steps[0].value || 1) * 100)}%` }} />}
       </li>)}
     </ol> : <p>暂无路径数据</p>}</div>
   </section>

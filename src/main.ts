@@ -1,10 +1,9 @@
-import { createApp } from 'vue'
-import ElementPlus from 'element-plus'
-import zhCn from 'element-plus/es/locale/lang/zh-cn'
-import 'element-plus/dist/index.css'
+import { createElement } from 'react'
+import { createRoot } from 'react-dom/client'
 import './styles/theme.css'
 import './styles/report.css'
 import './styles/layout.css'
-import App from './App.vue'
+import AdminApp from './AdminApp'
 
-createApp(App).use(ElementPlus, { locale: zhCn }).mount('#app')
+const host = document.getElementById('app')
+if (host) createRoot(host).render(createElement(AdminApp))

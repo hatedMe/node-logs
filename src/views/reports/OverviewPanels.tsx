@@ -103,6 +103,13 @@ export function OverviewRanking({ title, detailTitle, table, subtitle }: {
     return () => { if (element.open) element.close() }
   }, [detail])
   const [page, setPage] = React.useState(0)
+  const [previousTable, setPreviousTable] = React.useState(table)
+  if (table !== previousTable) {
+    setPreviousTable(table)
+    setPage(0)
+    setDetail(null)
+    if (sort && !table?.columns.some((column) => column.prop === sort.prop && column.sortable !== false)) setSort(undefined)
+  }
   const columns = table?.columns ?? []
   const rows = table?.rows ?? []
   const sorted = sort ? [...rows].sort((a, b) => {

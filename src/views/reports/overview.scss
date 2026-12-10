@@ -29,4 +29,6 @@
 .overview-react .map-regions { display: flex; flex-wrap: wrap; gap: 8px; }
 .overview-react :is(.overview-steps, .overview-heat, ol.flow-track) { list-style: none; margin: 0; padding: 12px; flex-wrap: wrap; }
 .overview-react .overview-heat { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 4px; }
-.overview-react .overview-heat li { padding: 8px; overflow-wrap: anywhere; }
+.overview-react .overview-heat button { width: 100%; height: 100%; padding: 8px; border: 1px solid var(--el-border-color); border-radius: 4px; overflow-wrap: anywhere; cursor: pointer; }
+.overview-react .overview-steps li { margin-block: 8px; padding: 8px; }
+.overview-react .funnel-bar { height: 8px; margin-top: 5px; border-radius: 4px; background: #285da8; }
